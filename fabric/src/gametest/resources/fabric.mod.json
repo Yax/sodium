@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "sodium-test",
+  "version": "1.0.0",
+  "name": "Sodium Client Game Tests",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "net.caffeinemc.mods.sodium.test.SodiumClientGameTest"
+    ]
+  },
+  "depends": {
+    "fabric-client-gametest-api-v1": "*"
+  }
+}

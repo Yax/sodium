@@ -1,0 +1,6 @@
+[project]
+name = "gametest-compare"
+version = "0.1.0"
+description = "Compares client game test screenshots from Sodium against the vanilla renderer"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2.0", "pillow>=11.0"]

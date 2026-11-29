@@ -85,6 +85,29 @@ dependencies {
     addEmbeddedFabricModule("fabric-transitive-access-wideners-v1")
 }
 
+// Client game tests: `./gradlew :fabric:runClientGameTest` starts the game, runs the tests in src/gametest, and exits
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = "sodium-test"
+        enableGameTests = false
+        enableClientGameTests = true
+        eula = true
+    }
+}
+
+sourceSets.named("gametest") {
+    compileClasspath += configurationCommonModJava
+    compileClasspath += configurationApiModJava
+    runtimeClasspath += configurationCommonModJava
+    runtimeClasspath += configurationApiModJava
+}
+
+dependencies {
+    "gametestImplementation"(fabricApi.module("fabric-client-gametest-api-v1", BuildConfig.FABRIC_API_VERSION))
+    "gametestImplementation"(fabricApi.module("fabric-networking-api-v1", BuildConfig.FABRIC_API_VERSION))
+}
+
 loom {
     accessWidenerPath.set(file("src/main/resources/sodium-fabric.accesswidener"))
 
@@ -98,6 +121,18 @@ loom {
             configName = "Fabric/Client"
             ideConfigGenerated(true)
             runDir("run")
+        }
+
+        named("clientGameTest") {
+            programArgs("--width", "1280", "--height", "720")
+            // The WSL crash handler stores a multi-gigabyte core dump for every crash of the game
+            vmArg("-XX:-CreateCoredumpOnCrash")
+            if (providers.gradleProperty("sodium.test.vanilla").isPresent) {
+                vmArg("-Dfabric.debug.disableModIds=sodium")
+            }
+            if (providers.gradleProperty("sodium.test.quick").isPresent) {
+                vmArg("-Dsodium.test.quick=true")
+            }
         }
     }
 }
