@@ -1,10 +1,57 @@
 # Porting Sodium (Fabric) from 26.3 to 26.4-pre-2: findings
 
-Investigation only. Nothing in the repo was changed except this file.
+## Status (2026-11-29): port done
+
+The port described below is finished and is on the branch `port/26.4-pre-2`. Sections 1 to 6 are the plan as it was
+written before the work started. They are kept as the record of what changed in Minecraft and why.
+
+What was checked:
+
+- `./gradlew :fabric:build` passes.
+- The client game test (see `CLAUDE.md`) ran on the port, on vanilla 26.4-pre-2, and on Sodium for 26.3. The port
+  matches vanilla 26.4-pre-2 in every scene. It matches Sodium for 26.3 in every scene except the biome border, which
+  Mojang changed (section 3.3).
+- The benchmark of the same test shows no slowdown against Sodium for 26.3: about 770 ms against about 880 ms of
+  meshing CPU time for a full rebuild of 621 visible chunks, and about 143 fps for both. The spread between runs is
+  about 15%. This is one ocean scene on the WSL GPU driver, so it only rules out a large regression.
+- The jar was installed on Windows with the Mojang launcher and the game works.
+
+What differs from the plan:
+
+- `GlStateManagerMixin` was replaced by `GlCommandEncoderMixin` and `GlRenderPassMixin` with `GlViewportCache`, not
+  dropped (section 3.6).
+- `QuadInstance` now keeps the tint and the per-vertex brightness apart. `BakedModelEncoder` combines them the way
+  vanilla does. Upstream PR #3995 drops the brightness.
+- The debug world container was removed. The server now sends the real blocks.
+
+What is still open:
+
+- FRAPI is off (`SUPPORT_FRAPI = false`) until Fabric ports `fabric-renderer-api-v1` to 26.4. To turn it on again, set
+  the flag, restore `sodium-frapi.mixins.json`, the `contains_renderer` flag and `"provides": ["indium"]` in
+  `fabric.mod.json`, and port the `frapi` module, which this port did not touch.
+- Not tested: a mod with its own `FluidRenderHandler`, the debug world, the Vulkan backend (WSL has no usable Vulkan
+  device), and native GPU drivers under load.
+- Leftovers: `GameRendererAccessor` is empty but still registered, `MappedStagingBuffer` has an unused import, and the
+  side faces of generated item models keep Sodium's offsets, which differ from vanilla 26.4.
+- Older than the port and not fixed: the `resetToProfile` hook in `DebugScreenEntryListMixin` has no effect, and the
+  "Misc MiB" value in F3 is in bytes.
+
+## Installing the build on Windows (Mojang launcher)
+
+1. Build with `./gradlew :fabric:build`. The jar is `build/mods/sodium-fabric-<version>+mc26.4p2-local.jar`. From
+   Windows, the folder is `\\wsl$\<distro>\home\<user>\sodium\build\mods`.
+2. Get the launcher profile for Fabric Loader. Either run the Fabric installer, or download
+   `https://meta.fabricmc.net/v2/versions/loader/26.4-pre-2/0.20.1/profile/zip` and extract it into
+   `%APPDATA%\.minecraft\versions\`. The 0-byte jar in the zip is correct.
+3. In the launcher, make a new installation with the version `fabric-loader-0.20.1-26.4-pre-2`.
+4. Copy the Sodium jar to `%APPDATA%\.minecraft\mods\`. Fabric API is not necessary. Mods for other Minecraft
+   versions in the same folder stop the game from starting.
+
+## The plan as written before the port
 
 ## How this was established
 
-No Gradle run, no version bump, no decompile. Everything below comes from the jars already in the Loom cache
+At the time of this investigation: no Gradle run, no version bump, no decompile. Everything below comes from the jars already in the Loom cache
 (`26.3`, `26.4-pre-1`, `26.4-pre-2`) and the Fabric API 26.4 jars already in the Gradle cache:
 
 | Check | Result |

@@ -12,6 +12,10 @@ codebase. Target versions (Minecraft, NeoForge, Fabric Loader/API) and the mod v
 Minecraft pre-releases (currently targeting **26.4-pre-2**), ahead of official upstream support. Porting work means
 updating `BuildConfig.kt` versions and fixing mixins, access wideners, and code broken by Minecraft changes.
 
+The port to 26.4-pre-2 is done. `PORT-26.4-pre-2.md` records what changed in Minecraft, what is still open, and how to
+install the jar on Windows. `WSL-TESTING.md` records how the client behaves in WSL. FRAPI is switched off
+(`SUPPORT_FRAPI = false`) because Fabric has not ported `fabric-renderer-api-v1` to 26.4.
+
 **Only the Fabric loader is maintained in this fork.** Build and test with `:fabric:` tasks. Don't port the `neoforge`
 module unless asked; it is expected to stay broken on new Minecraft versions.
 

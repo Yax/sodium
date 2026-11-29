@@ -11,6 +11,24 @@ Labels used below:
 
 Minecraft was not started and `./gradlew` was not run during this investigation.
 
+## What the first runs showed (added later, same day)
+
+The client and the game tests were run after this report was written. The commands are in `CLAUDE.md`. Results:
+
+- The game test setup from this report works. The `gametest` source set needs the common and API configurations on its
+  compile and runtime classpaths.
+- With the default environment, the game runs on llvmpipe (OpenGL 4.5, software). All scenes of the test complete and
+  the game exits with code 0. Use this for screenshots: `LIBGL_ALWAYS_SOFTWARE=1`.
+- With `GALLIUM_DRIVER=d3d12`, the game runs on the RTX 3090 (OpenGL 4.6). SDL uses the x11 video driver. Two faults
+  occur, with and without Sodium:
+  - The driver often stops with `D3D12: Removing Device` in larger scenes or when resources are created again.
+  - The JVM crashes with SIGSEGV in `libc` after `Stopping!`, when the game has already finished.
+- Each of these crashes made the WSL crash handler write a core dump. The game test run now sets
+  `-XX:-CreateCoredumpOnCrash`. Also run `ulimit -c 0` in the shell.
+- Xvfb does not work: the game fails with "Couldn't find matching GLX visual".
+- Vulkan fails with "No Vulkan capable devices" and the game falls back to OpenGL, as predicted.
+- Sodium for 26.3 with improved transparency on always stops the d3d12 driver. The port to 26.4 does not.
+
 ## Verdict
 
 - **The client should start here on OpenGL, with GPU acceleration.** This machine has WSLg running, `/dev/dxg`, and
