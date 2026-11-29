@@ -30,11 +30,8 @@ public class DirectionMixin {
     @SuppressWarnings({ "StatementWithEmptyBody", "JavadocReference" })
     @Overwrite
     public static Direction getApproximateNearest(float x, float y, float z) {
-        // Vanilla quirk: return NORTH if all coordinates are zero
-        if (x == 0 && y == 0 && z == 0)
-            return Direction.NORTH;
-
         // First choice in ties: negative, positive; Y, Z, X
+        // A zero vector resolves to DOWN, the first direction in vanilla's search order.
         var yM = Math.abs(y);
         var zM = Math.abs(z);
         var xM = Math.abs(x);

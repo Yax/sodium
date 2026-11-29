@@ -2,6 +2,7 @@ package net.caffeinemc.mods.sodium.client.render;
 
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.caffeinemc.mods.sodium.client.SodiumClientMod;
@@ -14,6 +15,7 @@ import net.caffeinemc.mods.sodium.client.render.chunk.map.ChunkTracker;
 import net.caffeinemc.mods.sodium.client.render.chunk.map.ChunkTrackerHolder;
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.DefaultTerrainRenderPasses;
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
+import net.caffeinemc.mods.sodium.client.render.chunk.terrain.TerrainShaderFeatures;
 import net.caffeinemc.mods.sodium.client.render.chunk.translucent_sorting.SortBehavior;
 import net.caffeinemc.mods.sodium.client.render.chunk.translucent_sorting.trigger.CameraMovement;
 import net.caffeinemc.mods.sodium.client.render.viewport.CameraTransform;
@@ -26,20 +28,19 @@ import net.caffeinemc.mods.sodium.mixin.core.render.world.EntityRendererAccessor
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.debug.DebugFact;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
-import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
-import net.minecraft.client.renderer.oit.OitStage;
-import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.BlockDestructionProgress;
-import net.minecraft.util.Mth;
 import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
@@ -55,6 +56,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.SortedSet;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -276,7 +278,7 @@ public class SodiumWorldRenderer {
 
         profiler.pop();
 
-        Entity.setViewScale(Mth.clamp((double) this.client.options.getEffectiveRenderDistance() / 8.0D, 1.0D, 2.5D) * this.client.options.entityDistanceScaling().get());
+        Entity.setViewScale(Math.clamp((double) this.client.options.getEffectiveRenderDistance() / 8.0D, 1.0D, 2.5D) * this.client.options.entityDistanceScaling().get());
     }
 
     private void processChunkEvents() {
@@ -286,24 +288,36 @@ public class SodiumWorldRenderer {
     }
 
     /**
-     * Performs a render pass for the given {@link RenderType} and draws all visible chunks for it.
+     * Binds the textures shared by all terrain layers to the given render pass.
      */
-    public void drawChunkLayer(RenderPass pass, ChunkSectionLayerGroup group, ChunkRenderMatrices matrices, double x, double y, double z, GpuSampler terrainSampler, @Nullable OitStage stage) {
-        if (group == ChunkSectionLayerGroup.OPAQUE) {
-            this.renderLayer(matrices, DefaultTerrainRenderPasses.SOLID, x, y, z, this.lastFogParameters, terrainSampler, pass, stage);
-            this.renderLayer(matrices, DefaultTerrainRenderPasses.CUTOUT, x, y, z, this.lastFogParameters, terrainSampler, pass, stage);
-        } else if (group == ChunkSectionLayerGroup.TRANSLUCENT) {
-            this.renderLayer(matrices, DefaultTerrainRenderPasses.TRANSLUCENT, x, y, z, this.lastFogParameters, terrainSampler, pass, stage);
-        }
+    public void bindTerrainTextures(RenderPass pass, GpuTextureView atlas, GpuSampler atlasSampler,
+                                    GpuTextureView lightmap,
+                                    ChunkSectionsToRender.@Nullable ImprovedFogTextures improvedFogTextures) {
+        this.renderSectionManager.getChunkRenderer().bindTextures(pass, atlas, atlasSampler, lightmap,
+                improvedFogTextures);
     }
 
-    public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, double x, double y, double z, FogParameters fogParameters, GpuSampler terrainSampler, RenderPass renderPass, @Nullable OitStage stage) {
+    /**
+     * Performs a render pass for the given {@link ChunkSectionLayer} and draws all visible chunks for it.
+     */
+    public void drawChunkLayer(RenderPass pass, ChunkSectionLayer layer, ChunkRenderMatrices matrices,
+                               double x, double y, double z, TerrainShaderFeatures features) {
+        TerrainRenderPass terrainPass = switch (layer) {
+            case SOLID -> DefaultTerrainRenderPasses.SOLID;
+            case CUTOUT -> DefaultTerrainRenderPasses.CUTOUT;
+            case TRANSLUCENT -> DefaultTerrainRenderPasses.TRANSLUCENT;
+        };
+
+        this.renderLayer(matrices, terrainPass, x, y, z, this.lastFogParameters, pass, features);
+    }
+
+    public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, double x, double y, double z, FogParameters fogParameters, RenderPass renderPass, TerrainShaderFeatures features) {
         CameraTransform cameraTransform = new CameraTransform(x, y, z);
         this.uniformBufferManager.update(matrices, fogParameters, cameraTransform);
 
         this.renderSectionManager.getChunkRenderer().render(matrices, this.renderSectionManager.getRenderLists(), pass,
                 cameraTransform, fogParameters, this.useTranslucencySorting, renderPass,
-                terrainSampler, this.uniformBufferManager.getUniformBuffer(), this.uniformBufferManager.getSectionTimeInfo(), stage);
+                features, this.uniformBufferManager.getUniformBuffer(), this.uniformBufferManager.getSectionTimeInfo());
     }
 
     public void reload() {
@@ -482,13 +496,10 @@ public class SodiumWorldRenderer {
         return this.renderSectionManager.isBoxVisible(x1, y1, z1, x2, y2, z2);
     }
 
-    @Nullable
-    public String getChunksDebugString() {
-        if (this.renderSectionManager == null) {
-            return null;
+    public void addChunkStatistics(BiConsumer<String, Consumer<DebugFact>> addFact) {
+        if (this.renderSectionManager != null) {
+            this.renderSectionManager.addChunkStatistics(addFact);
         }
-
-        return this.renderSectionManager.getChunksDebugString();
     }
 
     /**

@@ -1,6 +1,5 @@
 package net.caffeinemc.mods.sodium.client.render.chunk.terrain;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
@@ -29,8 +28,11 @@ public class TerrainRenderPass {
         return this.fragmentDiscard;
     }
 
-    public RenderPipeline getPipeline() {
-        return this.renderType.pipeline(false);
+    /**
+     * @return The name of this pass, used to identify its pipelines
+     */
+    public String getName() {
+        return this.renderType.label();
     }
 
     public RenderTarget getTarget() {
@@ -38,6 +40,6 @@ public class TerrainRenderPass {
     }
 
     public GpuTextureView getAtlas() {
-        return Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+        return Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
     }
 }

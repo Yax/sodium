@@ -17,7 +17,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DynamicGpuDataStorage;
 import net.minecraft.client.renderer.DynamicGpuDataStorageMapped;
 import net.minecraft.client.renderer.DynamicGpuDataStorageNonMapped;
-import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.data.AtlasIds;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.NonNull;
 import org.lwjgl.system.MemoryStack;
@@ -108,8 +108,8 @@ public class UniformBufferManager {
         double subTexelOffset = 1.0f / CompactChunkVertex.TEXTURE_MAX_VALUE;
 
         var textureAtlas = (TextureAtlasAccessor) Minecraft.getInstance()
-                .getTextureManager()
-                .getTexture(TextureAtlas.LOCATION_BLOCKS);
+                .getAtlasManager()
+                .getAtlasOrThrow(AtlasIds.BLOCKS);
 
         this.uniformData = this.uniformStorage.writeData(new GlobalUniforms(
                 new Matrix4f(matrices.projection()),

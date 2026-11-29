@@ -4,9 +4,11 @@ import net.caffeinemc.mods.sodium.api.config.option.Range;
 import net.caffeinemc.mods.sodium.mixin.core.gui.OptionInstanceAccessor;
 import net.caffeinemc.mods.sodium.mixin.core.gui.TooltipAccessor;
 import net.minecraft.client.OptionInstance;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -61,7 +63,25 @@ public class VanillaOption<T> {
     private @Nullable Component getTooltip(T value) {
         // get tooltip from the option through accessors if there is one
         var tooltip = this.accessor.sodium$getTooltip().apply(value);
-        return tooltip == null ? null : ((TooltipAccessor) tooltip).sodium$getMessage();
+        return tooltip == null ? null : getTooltipText((TooltipAccessor) tooltip);
+    }
+
+    private static Component getTooltipText(TooltipAccessor tooltip) {
+        var title = tooltip.sodium$getTitle();
+        var messages = tooltip.sodium$getMessages();
+
+        // tooltips created from a single message (as option tooltips are) contain just that message
+        if (title == null && messages.size() == 1) {
+            return messages.getFirst();
+        }
+
+        var lines = new ArrayList<Component>(messages.size() + 1);
+        if (title != null) {
+            lines.add(title);
+        }
+        lines.addAll(messages);
+
+        return CommonComponents.joinLines(lines);
     }
 
     public Component getElementName(T value) {

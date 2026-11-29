@@ -8,7 +8,6 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.fog.FogRenderer;
-import org.joml.Vector4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -31,7 +30,8 @@ public class FogRendererMixin implements FogStorage {
                                            DeltaTracker deltaTracker,
                                            float darkenWorldAmount,
                                            ClientLevel level,
-                                           CallbackInfoReturnable<Vector4f> cir,
+                                           boolean shouldCreateBossFog,
+                                           CallbackInfoReturnable<FogData> cir,
                                            @Local FogData fog) {
         this.parameters = new FogParameters(fog.color.x,
                 fog.color.y,

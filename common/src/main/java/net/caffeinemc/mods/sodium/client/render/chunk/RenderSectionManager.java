@@ -39,6 +39,7 @@ import net.caffeinemc.mods.sodium.client.world.cloned.ClonedChunkSectionCache;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.debug.DebugFact;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.SectionPos;
@@ -57,6 +58,8 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 public class RenderSectionManager {
     private static final float NEARBY_REBUILD_DISTANCE = Mth.square(16.0f);
@@ -167,7 +170,7 @@ public class RenderSectionManager {
         } else {
             this.averageFrameDuration = MathUtil.exponentialMovingAverage(this.averageFrameDuration, this.lastFrameDuration, FRAME_DURATION_UPDATE_RATIO);
         }
-        this.averageFrameDuration = Mth.clamp(this.averageFrameDuration, 1_000_100, 100_000_000);
+        this.averageFrameDuration = Math.clamp(this.averageFrameDuration, 1_000_100, 100_000_000);
     }
 
     public void prepareRender() {
@@ -1160,14 +1163,15 @@ public class RenderSectionManager {
         return list;
     }
 
-    public String getChunksDebugString() {
-        // C: visible/total D: distance
-        return String.format(
-                "C: %d/%d (%s) D: %d",
-                this.getVisibleChunkCount(),
-                this.getTotalSections(),
-                this.getCullTypeName(),
-                this.renderDistance);
+    public void addChunkStatistics(BiConsumer<String, Consumer<DebugFact>> addFact) {
+        // visible/total sections with the cull type of the current render tree, and the render distance
+        addFact.accept("Chunk Sections", fact -> fact.value(this.getVisibleChunkCount())
+                .text("/")
+                .value(this.getTotalSections())
+                .text(" (")
+                .value(this.getCullTypeName())
+                .text(")"));
+        addFact.accept("View Distance", fact -> fact.value(this.renderDistance));
     }
 
     private String getCullTypeName() {

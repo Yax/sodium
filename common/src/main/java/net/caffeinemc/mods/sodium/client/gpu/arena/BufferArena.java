@@ -1,5 +1,6 @@
 package net.caffeinemc.mods.sodium.client.gpu.arena;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import net.caffeinemc.mods.sodium.api.util.ColorARGB;
@@ -7,8 +8,9 @@ import net.caffeinemc.mods.sodium.client.gpu.arena.staging.StagingBuffer;
 import net.caffeinemc.mods.sodium.client.util.MathUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 
@@ -440,28 +442,35 @@ public abstract class BufferArena implements AllocatorBase {
     }
 
     private final Identifier textureId = Identifier.parse("sodium:buffer_debug_" + System.identityHashCode(this));
-    public DynamicTexture texture = null;
+    private NativeImage debugPixels = null;
+    private TextureResources debugTexture = null;
 
     private void ensureDebugMap() {
-        if (this.texture == null) {
-            this.texture = new DynamicTexture(this.textureId::toString, 200, 200, true);
-            this.texture.getPixels().setPixelABGR(0, 0, 0xFFFFFFFF);
-            this.texture.upload();
-            Minecraft.getInstance().getTextureManager().register(this.textureId, this.texture);
+        if (this.debugPixels == null) {
+            this.debugPixels = new NativeImage(200, 200, true);
+            this.debugPixels.setPixelABGR(0, 0, 0xFFFFFFFF);
+            this.debugTexture = TextureResources.from2dImage(this.textureId::toString, this.debugPixels);
+
+            // the texture manager does not take ownership of external textures, they are closed in closeDebugMap
+            Minecraft.getInstance().getTextureManager()
+                    .registerProvider(this.textureId, new ExternalTextureProvider(this.debugTexture));
         }
     }
 
     private void closeDebugMap() {
-        if (this.texture != null) {
+        if (this.debugPixels != null) {
             Minecraft.getInstance().getTextureManager().release(this.textureId);
-            this.texture = null;
+            this.debugTexture.close();
+            this.debugTexture = null;
+            this.debugPixels.close();
+            this.debugPixels = null;
         }
     }
 
     public void renderDebugMap(GuiGraphicsExtractor graphics, int x, int y, int drawWidth, int drawHeight) {
         this.ensureDebugMap();
 
-        var image = this.texture.getPixels();
+        var image = this.debugPixels;
         int width = image.getWidth();
         int height = image.getHeight();
 
@@ -510,9 +519,9 @@ public abstract class BufferArena implements AllocatorBase {
             seg = seg.getNext();
         }
 
-        this.texture.upload();
+        image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), this.debugTexture.texture());
 
-        graphics.blit(RenderPipelines.GUI_TEXTURED, this.textureId, x, y, 0, 0, drawWidth, drawHeight, 1, 1, 1, 1);
+        graphics.blit(GuiPipeline.TEXTURED, this.textureId, x, y, 0, 0, drawWidth, drawHeight, 1, 1, 1, 1);
 
         int usageOffset = 3;
         graphics.text(Minecraft.getInstance().font, String.format("%d MiB", MathUtil.toMib(this.getDeviceUsedMemory())), x + usageOffset, y + drawHeight - 30, 0xFFFFFFFF);

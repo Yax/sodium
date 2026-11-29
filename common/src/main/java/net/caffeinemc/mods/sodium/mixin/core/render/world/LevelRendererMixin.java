@@ -2,7 +2,6 @@ package net.caffeinemc.mods.sodium.mixin.core.render.world;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import net.caffeinemc.mods.sodium.client.SodiumClientMod;
 import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
@@ -30,7 +29,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.block.LeavesBlock;
 import org.joml.Matrix4fc;
-import org.joml.Vector4f;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.*;
@@ -128,16 +126,15 @@ public abstract class LevelRendererMixin implements LevelRendererExtension {
     }
 
     @WrapOperation(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;prepareChunkRenders(Lorg/joml/Matrix4fc;Z)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;"))
-    private ChunkSectionsToRender getRenderState(LevelRenderer instance, Matrix4fc modelViewMatrix, boolean b, Operation<ChunkSectionsToRender> original, @Local Vector4f fogColor) {
+    private ChunkSectionsToRender getRenderState(LevelRenderer instance, Matrix4fc modelViewMatrix, boolean b, Operation<ChunkSectionsToRender> original) {
         var projectionMatrix = ((GameRendererStorage) Minecraft.getInstance().gameRenderer)
                 .sodium$getProjectionMatrix();
 
         this.matrices = new ChunkRenderMatrices(projectionMatrix, modelViewMatrix);
         var pos = this.levelRenderState.cameraRenderState.pos;
 
-        // update the fog color here with the actual fog color being used to render the sky, since the fog color that
-        // SodiumWorldRenderer still has stored from FogRendererMixin is outdated.
-        this.renderer.updateFogColor(fogColor);
+        // use the fog color that vanilla clears the main render target with for this frame
+        this.renderer.updateFogColor(this.levelRenderState.cameraRenderState.fogData.color);
 
         this.renderer.prepareChunkRendering(this.matrices, pos.x, pos.y, pos.z);
         return new SodiumChunkSection(this.renderer, this.matrices, pos.x, pos.y, pos.z);

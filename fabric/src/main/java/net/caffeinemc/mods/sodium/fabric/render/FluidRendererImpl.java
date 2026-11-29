@@ -1,5 +1,7 @@
 package net.caffeinemc.mods.sodium.fabric.render;
 
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.caffeinemc.mods.sodium.api.util.ColorARGB;
 import net.caffeinemc.mods.sodium.client.model.color.ColorProvider;
 import net.caffeinemc.mods.sodium.client.model.color.ColorProviderRegistry;
 import net.caffeinemc.mods.sodium.client.model.light.LightPipelineProvider;
@@ -19,21 +21,26 @@ import net.fabricmc.fabric.api.client.render.fluid.v1.FluidRendering;
 import net.fabricmc.fabric.api.client.render.fluid.v1.FluidRenderingRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.FluidStateModelSet;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import org.joml.Vector3fc;
 import org.jspecify.annotations.Nullable;
 
 public class FluidRendererImpl extends FluidRenderer {
     private final ColorProviderRegistry colorProviderRegistry;
     private final DefaultFluidRenderer defaultRenderer;
     private final DefaultRenderContext defaultContext;
+    private final QuadOutput quadOutput;
     private final FluidStateModelSet fluidStates;
     private final net.minecraft.client.renderer.block.FluidRenderer fluidRenderer;
 
@@ -41,6 +48,7 @@ public class FluidRendererImpl extends FluidRenderer {
         this.colorProviderRegistry = colorProviderRegistry;
         this.defaultRenderer = new DefaultFluidRenderer(lighters);
         this.defaultContext = new DefaultRenderContext();
+        this.quadOutput = new QuadOutput();
         this.fluidStates = Minecraft.getInstance().getModelManager().getFluidStateModelSet();
         this.fluidRenderer = new net.minecraft.client.renderer.block.FluidRenderer(this.fluidStates);
     }
@@ -80,11 +88,56 @@ public class FluidRendererImpl extends FluidRenderer {
         // parameters are bundled into a DefaultRenderContext which is stored in a ThreadLocal.
 
         this.defaultContext.setUp(this.colorProviderRegistry, this.defaultRenderer, level, blockState, fluidState, blockPos, offset, collector, meshBuilder, material, handler, hasModOverride, this.fluidStates);
+        this.quadOutput.setUp(buffers, collector);
 
         try {
-            FluidRendering.render(this.fluidRenderer, handler, level, blockPos, i -> meshBuilder.asFallbackVertexConsumer(DefaultMaterials.forChunkLayer(i), collector), blockState, fluidState, this.defaultContext);
+            FluidRendering.render(this.fluidRenderer, handler, level, blockPos, this.quadOutput, blockState, fluidState, this.defaultContext);
         } finally {
             this.defaultContext.clear();
+            this.quadOutput.clear();
+        }
+    }
+
+    /**
+     * Receives the quads emitted by fluid render handlers which produce their own geometry (instead of delegating to
+     * the default renderer) and writes them into the chunk mesh. This mirrors how vanilla's section compiler consumes
+     * fluid quads: the quad's corner positions are relative to the given origin, the face brightness (0..255) is the
+     * same for all four corners and scales the tint color, and the light coordinates are shared by all corners.
+     */
+    private static class QuadOutput implements net.minecraft.client.renderer.block.FluidRenderer.Output {
+        private ChunkBuildBuffers buffers;
+        private TranslucentGeometryCollector collector;
+
+        public void setUp(ChunkBuildBuffers buffers, TranslucentGeometryCollector collector) {
+            this.buffers = buffers;
+            this.collector = collector;
+        }
+
+        public void clear() {
+            this.buffers = null;
+            this.collector = null;
+        }
+
+        @Override
+        public void put(ChunkSectionLayer layer, float x, float y, float z, BakedQuad quad, int tintColor, int brightness,
+                        int lightCoords) {
+            Material material = DefaultMaterials.forChunkLayer(layer);
+            VertexConsumer consumer = this.buffers.get(material)
+                    .asFallbackVertexConsumer(material, this.collector);
+
+            int color = ColorARGB.mulRGB(tintColor, brightness & 0xFF);
+            Vector3fc normal = quad.direction().getUnitVec3f();
+
+            for (int i = 0; i < 4; i++) {
+                Vector3fc position = quad.position(i);
+                long packedUv = quad.packedUV(i);
+
+                consumer.addVertex(x + position.x(), y + position.y(), z + position.z())
+                        .setColor(color)
+                        .setUv(UVPair.unpackU(packedUv), UVPair.unpackV(packedUv))
+                        .setLight(lightCoords)
+                        .setNormal(normal.x(), normal.y(), normal.z());
+            }
         }
     }
 

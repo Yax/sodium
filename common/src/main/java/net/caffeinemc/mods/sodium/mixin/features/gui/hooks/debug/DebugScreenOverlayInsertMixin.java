@@ -7,6 +7,8 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.DebugScreenOverlay;
+import net.minecraft.client.gui.components.debug.DebugGroupContents;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -17,15 +19,19 @@ import java.util.List;
 
 @Mixin(DebugScreenOverlay.class)
 public class DebugScreenOverlayInsertMixin {
+    // Runs after every entry has been displayed, before the groups are laid out. The first DebugGroupContents local is
+    // the left column's priority group, which holds the fps line.
     @Inject(
             method = "extractRenderState",
-            at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/client/gui/components/DebugScreenOverlay;extractLines(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Ljava/util/List;ZI)V",
+            at = @At(value = "FIELD",
+                    target = "Lnet/minecraft/client/gui/components/debug/DebugGroups;MISC:Lnet/minecraft/client/gui/components/debug/DebugGroup;",
+                    opcode = Opcodes.GETSTATIC,
                     ordinal = 0)
     )
     private void sodium$insertFpsPercentiles(GuiGraphicsExtractor graphics,
                                              CallbackInfo ci,
-                                             @Local(ordinal = 0) List<String> leftLines) {
+                                             @Local(ordinal = 0) DebugGroupContents leftPriority) {
+        List<String> leftLines = leftPriority.lines();
         Minecraft minecraft = Minecraft.getInstance();
         if (!minecraft.debugEntries.isCurrentlyEnabled(SodiumClientMod.SODIUM_FPS_PERCENTILES)) {
             return;

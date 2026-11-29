@@ -21,9 +21,9 @@ import net.caffeinemc.mods.sodium.client.render.chunk.DeferMode;
 import net.caffeinemc.mods.sodium.client.render.chunk.translucent_sorting.QuadSplittingMode;
 import net.minecraft.client.*;
 import net.minecraft.client.renderer.texture.MipmapStrategy;
-import net.minecraft.client.renderer.texture.ReloadableTexture;
 import net.minecraft.client.renderer.texture.TextureContents;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.texture.TextureProvider2d;
 import net.minecraft.client.resources.metadata.texture.TextureMetadataSection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -80,16 +80,12 @@ public class SodiumConfigBuilder implements ConfigEntryPoint {
     }
 
     public static void registerIcon(TextureManager textureManager) {
-        textureManager.registerAndLoad(SODIUM_ICON, new SodiumLogo());
+        textureManager.registerProvider(SODIUM_ICON, new SodiumLogo());
     }
 
-    static class SodiumLogo extends ReloadableTexture {
-        public SodiumLogo() {
-            super(SODIUM_ICON);
-        }
-
+    static class SodiumLogo extends TextureProvider2d {
         @Override
-        public TextureContents loadContents(ResourceManager resourceManager) throws IOException {
+        public TextureContents prepareState(ResourceManager resourceManager, Identifier identifier) throws IOException {
             try (InputStream inputStream = SodiumConfigBuilder.class.getResourceAsStream("/config-icon.png")) {
                 return new TextureContents(NativeImage.read(inputStream), new TextureMetadataSection(false, false, MipmapStrategy.AUTO, 0.1f));
             }

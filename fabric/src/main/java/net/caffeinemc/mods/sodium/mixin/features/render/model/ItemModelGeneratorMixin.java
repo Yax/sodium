@@ -21,7 +21,10 @@ public class ItemModelGeneratorMixin {
                                               ModelBaker.Interner interner,
                                               ModelState modelState,
                                               BakedQuad.MaterialInfo materialInfo,
+                                              int layerIndex,
                                               Operation<Void> original) {
+        // The layer index matches the tint index for generated item layers, which the builder already uses to offset
+        // the side quads of overlay layers.
         sodium$INSTANCE.bakeSideQuads(builder, interner, materialInfo, modelState, null);
     }
 }
