@@ -130,6 +130,9 @@ loom {
             if (providers.gradleProperty("sodium.test.vanilla").isPresent) {
                 vmArg("-Dfabric.debug.disableModIds=sodium")
             }
+            if (providers.gradleProperty("sodium.test.bench").isPresent) {
+                vmArg("-Dsodium.test.bench=true")
+            }
             if (providers.gradleProperty("sodium.test.quick").isPresent) {
                 vmArg("-Dsodium.test.quick=true")
             }

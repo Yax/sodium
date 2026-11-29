@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 
 /**
@@ -13,6 +14,10 @@ import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
  * game crashes or a step times out.
  */
 public class SodiumClientGameTest implements FabricClientGameTest {
+    private static final int BENCHMARK_RENDER_DISTANCE = 12;
+    private static final int BENCHMARK_REBUILDS = 8;
+    private static final int BENCHMARK_FPS_SAMPLES = 15;
+
     @Override
     public void runTest(ClientGameTestContext context) {
         // Sodium can be disabled (-Psodium.test.vanilla) to get reference screenshots from the vanilla renderer
@@ -37,7 +42,16 @@ public class SodiumClientGameTest implements FabricClientGameTest {
     private void testWorld(ClientGameTestContext context, TestSingleplayerContext world) {
         var server = world.getServer();
 
-        context.runOnClient(minecraft -> minecraft.options.renderDistance().set(8));
+        if (Boolean.getBoolean("sodium.test.bench")) {
+            this.benchmark(context, world);
+            return;
+        }
+
+        context.runOnClient(minecraft -> {
+            minecraft.options.renderDistance().set(8);
+            // The server only learns about the new render distance when the options are sent to it
+            minecraft.options.broadcastOptions();
+        });
 
         server.runCommand("gamerule send_command_feedback false");
         server.runCommand("gamemode spectator @a");
@@ -129,6 +143,73 @@ public class SodiumClientGameTest implements FabricClientGameTest {
         context.waitTicks(160);
         context.takeScreenshot("nausea");
         server.runCommand("effect clear @a");
+    }
+
+    /**
+     * Measures how long a full rebuild of the terrain takes and the frame rate at a fixed camera, and prints both.
+     * The numbers only mean something when compared against another build on the same machine and graphics driver.
+     */
+    private void benchmark(ClientGameTestContext context, TestSingleplayerContext world) {
+        var server = world.getServer();
+
+        context.runOnClient(minecraft -> {
+            minecraft.options.renderDistance().set(BENCHMARK_RENDER_DISTANCE);
+            minecraft.options.enableVsync().set(false);
+            minecraft.options.framerateLimit().set(260);
+            minecraft.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+            // The server only learns about the new render distance when the options are sent to it
+            minecraft.options.broadcastOptions();
+        });
+
+        server.runCommand("gamemode spectator @a");
+        server.runCommand("time set noon");
+        server.runCommand("weather clear");
+        server.runCommand("gamerule advance_time false");
+        server.runCommand("tp @a 0 110 0 0 20");
+
+        // The server needs a long time to generate the chunks; nothing may still arrive while measuring
+        int loadedChunks = 0;
+
+        for (int stableChecks = 0; stableChecks < 12; ) {
+            context.waitTicks(100);
+            int count = context.computeOnClient(minecraft -> minecraft.level.getChunkSource().getLoadedChunksCount());
+            stableChecks = count == loadedChunks ? stableChecks + 1 : 0;
+            System.out.println("[sodium-bench] loading " + count);
+            loadedChunks = count;
+        }
+
+        System.out.println("[sodium-bench] loadedChunks=" + loadedChunks);
+
+        boolean sodium = FabricLoader.getInstance().isModLoaded("sodium");
+
+        for (int i = 0; sodium && i < BENCHMARK_REBUILDS; i++) {
+            long cpuStart = SodiumDiagnostics.workerCpuTime();
+            long start = System.nanoTime();
+
+            context.runOnClient(minecraft -> SodiumDiagnostics.rebuildAll(BENCHMARK_RENDER_DISTANCE));
+
+            // Tasks are scheduled over several frames, so an empty queue only counts when it stays empty
+            for (int idleTicks = 0; idleTicks < 10; ) {
+                context.waitTicks(1);
+                idleTicks = context.computeOnClient(minecraft -> minecraft.levelRenderer.hasRenderedAllSections())
+                        ? idleTicks + 1 : 0;
+            }
+
+            System.out.println("[sodium-bench] rebuild " + i
+                    + " workerCpuMs=" + (SodiumDiagnostics.workerCpuTime() - cpuStart) / 1_000_000
+                    + " wallMs=" + ((System.nanoTime() - start) / 1_000_000 - 500));
+        }
+
+        context.waitTicks(100);
+
+        for (int i = 0; i < BENCHMARK_FPS_SAMPLES; i++) {
+            context.waitTicks(20);
+            System.out.println("[sodium-bench] fps " + i + " = " + context.computeOnClient(minecraft -> minecraft.getFps()));
+        }
+
+        if (sodium) {
+            System.out.println("[sodium-bench] " + context.computeOnClient(minecraft -> SodiumDiagnostics.describe()));
+        }
     }
 
     private void settle(ClientGameTestContext context, TestSingleplayerContext world) {
