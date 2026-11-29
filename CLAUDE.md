@@ -43,6 +43,26 @@ bare `pip`, `pipx`, or ad-hoc virtualenvs.
 There is no test suite and no lint task; a successful build (compilation + mixin/access-widener validation) is the check
 upstream CI runs on every push and PR. In this fork, `./gradlew :fabric:build` is the check.
 
+## Client game tests (fork only)
+
+`fabric/src/gametest` holds a Fabric client game test that starts the game, builds a few scenes, and takes screenshots
+(settings screen, terrain, F3, fog, fluids and translucency with OIT off and on, a biome border, nausea).
+
+- Run: `./gradlew :fabric:runClientGameTest`. Screenshots and logs go to `fabric/build/run/clientGameTest/`, which
+  the next run deletes. Copy the screenshots out before you run again.
+- `-Psodium.test.vanilla` disables Sodium, which gives reference screenshots from the vanilla renderer.
+- `-Psodium.test.bench` runs a benchmark instead and prints `[sodium-bench]` lines: the CPU time the meshing threads
+  need to rebuild all terrain, and the frame rate at a fixed camera. Compare the numbers only between runs on the same
+  machine and driver.
+- `-Psodium.test.quick` stops after the first terrain screenshots.
+- Compare two screenshot directories: `cd tools/gametest-compare && uv run compare.py <reference> <candidate> <out>`.
+  Animated textures, plants and flowing fluids always differ by a few percent.
+- In WSL, set `LIBGL_ALWAYS_SOFTWARE=1` for the screenshot runs. The GPU driver (`GALLIUM_DRIVER=d3d12`) is faster and
+  is the one to use for the benchmark, but with it the game often dies with `D3D12: Removing Device` in the larger
+  scenes and crashes on exit. Both also happen without Sodium.
+- A render distance set from the test must be followed by `options.broadcastOptions()`, or the server keeps sending
+  chunks for the old distance.
+
 ## Module layout
 
 Gradle subprojects (`settings.gradle.kts`): `common`, `frapi`, `fabric`, `neoforge`. Shared build logic lives in
