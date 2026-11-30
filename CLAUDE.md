@@ -47,25 +47,32 @@ bare `pip`, `pipx`, or ad-hoc virtualenvs.
 There is no test suite and no lint task; a successful build (compilation + mixin/access-widener validation) is the check
 upstream CI runs on every push and PR. In this fork, `./gradlew :fabric:build` is the check.
 
+## Running the client on this machine
+
+This checkout is a private fork on a dedicated test machine with no keyboard. To run the client on its GPU, use the
+scripts in `testenv/` (details in `testenv/README.md`):
+
+- `testenv/x.sh start|stop|status|screenshot|env` — bare Xorg on display `:5`, console 3. Start it before a run and
+  stop it afterwards; the user doesn't want X running permanently. The user's GNOME session stays logged in on
+  console 2.
+- `testenv/run-client.sh opengl|vulkan|default` — launches `:fabric:runClient` on that X server with the chosen API.
+- GPU is a GT 730 on nouveau: OpenGL 4.3 and Vulkan 1.2 (NVK, `VK_EXT_multi_draw`). Don't rotate the screen during
+  benchmarks.
+
 ## Client game tests (fork only)
 
-`fabric/src/gametest` holds a Fabric client game test that starts the game, builds a few scenes, and takes screenshots
-(settings screen, terrain, F3, fog, fluids and translucency with OIT off and on, a biome border, nausea).
+`fabric/src/gametest` is the test mod `sodium-testenv` (package `net.caffeinemc.mods.sodium.testenv`): regression
+scenes with reference screenshots, benchmarks and an endurance run. `testenv/run-tests.sh` builds it, runs it on the
+GPU and writes a report; `testenv/README.md` and `testenv/DESIGN.md` describe it. Test builds pass `-Psodium.noFrapi`.
 
-- Run: `./gradlew :fabric:runClientGameTest`. Screenshots and logs go to `fabric/build/run/clientGameTest/`, which
-  the next run deletes. Copy the screenshots out before you run again.
-- `-Psodium.test.vanilla` disables Sodium, which gives reference screenshots from the vanilla renderer.
-- `-Psodium.test.bench` runs a benchmark instead and prints `[sodium-bench]` lines: the CPU time the meshing threads
-  need to rebuild all terrain, and the frame rate at a fixed camera. Compare the numbers only between runs on the same
-  machine and driver.
-- `-Psodium.test.quick` stops after the first terrain screenshots.
-- Compare two screenshot directories: `cd tools/gametest-compare && uv run compare.py <reference> <candidate> <out>`.
-  Animated textures, plants and flowing fluids always differ by a few percent.
-- In WSL, set `LIBGL_ALWAYS_SOFTWARE=1` for the screenshot runs. The GPU driver (`GALLIUM_DRIVER=d3d12`) is faster and
-  is the one to use for the benchmark, but with it the game often dies with `D3D12: Removing Device` in the larger
-  scenes and crashes on exit. Both also happen without Sodium.
+The older game test in `net.caffeinemc.mods.sodium.test` (and `tools/gametest-compare/`) is still in the tree but has
+no entrypoint any more; its unique checks are to be moved into testenv scenes. Notes from it that still apply:
+
 - A render distance set from the test must be followed by `options.broadcastOptions()`, or the server keeps sending
   chunks for the old distance.
+- In WSL, set `LIBGL_ALWAYS_SOFTWARE=1` for screenshot runs. The GPU driver (`GALLIUM_DRIVER=d3d12`) is faster, but
+  with it the game often dies with `D3D12: Removing Device` in the larger scenes and crashes on exit (also without
+  Sodium). See `WSL-TESTING.md`.
 
 ## Module layout
 
@@ -134,4 +141,5 @@ by an existing rule, add a rule there. Mixins should be self-contained patch set
 
 `CHANGELOG.md`: only the text below the `----------` line is published; `[ReleaseTag]()`, `[MCVersion]()`, and
 `[SodiumVersion]()` are substituted at publish time. Publishing to Modrinth/CurseForge/GitHub happens only through CI
-(`-Pbuild.release`); local builds get a `-SNAPSHOT...-local` version.
+(`-Pbuild.release`); local builds get a `-SNAPSHOT...-local` version. Bump the version by editing `MOD_VERSION` in
+`BuildConfig.kt`.
