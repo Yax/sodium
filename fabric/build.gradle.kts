@@ -8,6 +8,9 @@ base {
     archivesName = "sodium-fabric"
 }
 
+// Test builds (testenv/) pass -Psodium.noFrapi to leave out the Fabric Renderer API implementation.
+val supportFrapi: Boolean = BuildConfig.SUPPORT_FRAPI && !providers.gradleProperty("sodium.noFrapi").isPresent
+
 val configurationApiModJava: Configuration = configurations.create("apiJava") {
     isCanBeResolved = true
 }
@@ -36,14 +39,14 @@ dependencies {
     configurationCommonModJava(project(path = ":common", configuration = "commonMainJava"))
     configurationApiModJava(project(path = ":common", configuration = "commonApiJava"))
     configurationCommonModJava(project(path = ":common", configuration = "commonBootJava"))
-    if (BuildConfig.SUPPORT_FRAPI) configurationFrapiModJava(project(path = ":frapi", configuration = "frapiMainJava"))
+    if (supportFrapi) configurationFrapiModJava(project(path = ":frapi", configuration = "frapiMainJava"))
 
     configurationApiModSources(project(path = ":common", configuration = "commonApiSources"))
 
     configurationCommonModResources(project(path = ":common", configuration = "commonMainResources"))
     configurationCommonModResources(project(path = ":common", configuration = "commonApiResources"))
     configurationCommonModResources(project(path = ":common", configuration = "commonBootResources"))
-    if (BuildConfig.SUPPORT_FRAPI) configurationFrapiModResources(project(path = ":frapi", configuration = "frapiMainResources"))
+    if (supportFrapi) configurationFrapiModResources(project(path = ":frapi", configuration = "frapiMainResources"))
 }
 
 sourceSets.apply {
@@ -52,7 +55,7 @@ sourceSets.apply {
         compileClasspath += configurationApiModJava
         runtimeClasspath += configurationCommonModJava
         runtimeClasspath += configurationApiModJava
-        if (BuildConfig.SUPPORT_FRAPI) {
+        if (supportFrapi) {
             runtimeClasspath += configurationFrapiModJava
         }
     }
@@ -74,7 +77,7 @@ dependencies {
     addEmbeddedFabricModule("fabric-block-getter-api-v2")
     addEmbeddedFabricModule("fabric-rendering-v1")
 
-    if (BuildConfig.SUPPORT_FRAPI) {
+    if (supportFrapi) {
         addEmbeddedFabricModule("fabric-renderer-api-v1")
     }
 
@@ -83,6 +86,50 @@ dependencies {
     addEmbeddedFabricModule("fabric-resource-loader-v0")
     addEmbeddedFabricModule("fabric-resource-loader-v1")
     addEmbeddedFabricModule("fabric-transitive-access-wideners-v1")
+}
+
+// Client gametests and benchmarks for the test machine (see testenv/README.md). The "gametest" source set is a
+// separate test mod; it is never included in the release jar.
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = "sodium-testenv"
+        enableGameTests = false
+        enableClientGameTests = true
+        eula = true
+        // testenv/run-tests.sh prepares the run directory itself (options.txt selects the graphics API).
+        clearRunDirectory = false
+    }
+}
+
+dependencies {
+    "gametestImplementation"(fabricApi.module("fabric-client-gametest-api-v1", BuildConfig.FABRIC_API_VERSION))
+}
+
+// Settings for the clientGameTest run, passed by testenv/run-tests.sh:
+//   -Psodium.testenv.graphicsBackend=vulkan|opengl  -> --graphicsBackend (overrides options.txt and the game's
+//                                                      fallback to OpenGL after an unexpected shutdown)
+//   -Psodium.testenv.vulkanValidation               -> --vulkanValidation
+//   any other -Psodium.testenv.<name>=<value>       -> Java system property for the test mod
+loom.runs.matching { it.name == "clientGameTest" }.configureEach {
+    val testenvProperties = project.properties.filterKeys { it.startsWith("sodium.testenv.") }
+    testenvProperties["sodium.testenv.graphicsBackend"]?.let { programArgs("--graphicsBackend", it.toString()) }
+    if (testenvProperties.containsKey("sodium.testenv.vulkanValidation")) {
+        programArg("--vulkanValidation")
+    }
+    testenvProperties.forEach { (key, value) -> property(key, value.toString()) }
+}
+
+sourceSets.named("gametest") {
+    // Tests use Sodium's internals (e.g. SodiumWorldRenderer), which live in the common project.
+    compileClasspath += configurationCommonModJava
+    compileClasspath += configurationApiModJava
+    // The main source set adds these to its own runtime classpath directly, which this source set does not inherit.
+    runtimeClasspath += configurationCommonModJava
+    runtimeClasspath += configurationApiModJava
+    if (supportFrapi) {
+        runtimeClasspath += configurationFrapiModJava
+    }
 }
 
 loom {
@@ -106,7 +153,7 @@ tasks {
     jar {
         from(configurationCommonModJava)
         from(configurationApiModJava)
-        if (BuildConfig.SUPPORT_FRAPI) {
+        if (supportFrapi) {
             from(configurationFrapiModJava)
         }
     }
@@ -130,9 +177,17 @@ tasks {
     }
 
     processResources {
+        inputs.property("supportFrapi", supportFrapi)
         from(configurationCommonModResources)
-        if (BuildConfig.SUPPORT_FRAPI) {
+        if (supportFrapi) {
             from(configurationFrapiModResources)
+        } else {
+            // Without FRAPI, the mod must not declare its mixin config or claim to provide a renderer.
+            filesMatching("fabric.mod.json") {
+                filter { line ->
+                    if (line.contains("sodium-frapi.mixins.json") || line.contains("contains_renderer")) null else line
+                }
+            }
         }
     }
 }
