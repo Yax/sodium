@@ -1,5 +1,8 @@
 package net.caffeinemc.mods.sodium.testenv.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.device.GpuSurface;
 import net.caffeinemc.mods.sodium.testenv.FrameRecorder;
 import net.fabricmc.fabric.impl.client.gametest.util.WindowHooks;
@@ -41,5 +44,56 @@ public class MinecraftMixin {
                 this.windowSurfaceNeedsReconfiguring = true;
             }
         });
+    }
+
+    // Per-frame breakdown of benchmark recordings (FrameRecorder): time in the blocking calls of renderFrame, and GPU
+    // timestamps around the frame's rendering. Outside a recording these only call through.
+
+    @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/renderpearl/api/device/GpuSurface;acquireNextTexture()V"))
+    private void testenv$timeAcquire(GpuSurface surface, Operation<Void> original) {
+        if (!FrameRecorder.isTiming()) {
+            original.call(surface);
+            return;
+        }
+
+        long start = System.nanoTime();
+        original.call(surface);
+        FrameRecorder.addWait(FrameRecorder.ACQUIRE, System.nanoTime() - start);
+        FrameRecorder.onSwapchainAcquired();
+    }
+
+    @Inject(method = "renderFrame", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/renderpearl/api/device/GpuSurface;blitFromTexture(" +
+                    "Lcom/mojang/renderpearl/api/commands/CommandEncoder;" +
+                    "Lcom/mojang/renderpearl/api/textures/GpuTextureView;)V"))
+    private void testenv$beforeBlit(boolean advanceGameTime, CallbackInfo ci) {
+        FrameRecorder.beforeSwapchainBlit();
+    }
+
+    @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/renderpearl/api/commands/CommandEncoder;submit()V"))
+    private void testenv$timeSubmit(CommandEncoder encoder, Operation<Void> original) {
+        if (!FrameRecorder.isTiming()) {
+            original.call(encoder);
+            return;
+        }
+
+        long start = System.nanoTime();
+        original.call(encoder);
+        FrameRecorder.addWait(FrameRecorder.SUBMIT, System.nanoTime() - start);
+    }
+
+    @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/renderpearl/api/device/GpuSurface;present()V"))
+    private void testenv$timePresent(GpuSurface surface, Operation<Void> original) {
+        if (!FrameRecorder.isTiming()) {
+            original.call(surface);
+            return;
+        }
+
+        long start = System.nanoTime();
+        original.call(surface);
+        FrameRecorder.addWait(FrameRecorder.PRESENT, System.nanoTime() - start);
     }
 }

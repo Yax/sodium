@@ -33,6 +33,8 @@ MAX_DIFFERING_FRACTION = 0.005  # a scene fails if more than 0.5% of its pixels 
 SCENE_MAX_DIFFERING_FRACTION = {}
 MEDIAN_MIN_CHANGE = 3.0       # percent; regression/improvement threshold for the median frame time (at least)
 P99_MIN_CHANGE = 5.0          # percent; same for p99
+# Per-frame breakdown fields of benchmark.json (median per run), reported but never judged; absent in old results.
+BREAKDOWN = ("acquireMs", "submitMs", "presentMs", "tickSyncMs", "cpuMs", "gpuMs")
 MIN_RUNS = 3                  # fewer benchmark runs per side: report numbers, never fail
 MAX_HEAP_GROWTH = 25.0        # percent; endurance heap at the end vs. after the first minute
 
@@ -314,6 +316,7 @@ class Report:
 
     def check_performance(self, has_baseline):
         values = {}  # (variant, scenario) -> side -> metric -> [values]
+        breakdown = {}  # (variant, scenario) -> side -> field -> [per-run medians]
         setup = {}   # (variant, scenario) -> "WxH, rd N" of the current side (or the baseline's if missing)
         for entry in self.launches:
             bench = entry["outputs"].get("benchmark")
@@ -334,6 +337,12 @@ class Report:
                 fps = (sc.get("fps") or {}).get("mean")
                 if isinstance(fps, (int, float)):
                     slot["fps"].append(float(fps))
+                parts = breakdown.setdefault((entry["variant"], sc.get("name", "?")), {}).setdefault(
+                    entry["side"], {f: [] for f in BREAKDOWN})
+                for f in BREAKDOWN:
+                    med = (sc.get(f) or {}).get("median")
+                    if isinstance(med, (int, float)) and (f != "gpuMs" or sc[f].get("samples")):
+                        parts[f].append(float(med))
 
         for (variant, scenario), sides in sorted(values.items()):
             cur = sides.get("current", {"median": [], "p99": [], "fps": []})
@@ -344,6 +353,11 @@ class Report:
                            "baseline": statistics.median(base["fps"]) if base and base["fps"] else None}}
             for metric, minimum in (("median", MEDIAN_MIN_CHANGE), ("p99", P99_MIN_CHANGE)):
                 row[metric] = self.compare_metric(cur[metric], base[metric] if base else [], minimum)
+            # Median over runs of each run's median, per side (None where old results lack the field).
+            row["breakdown"] = {
+                side: {f: statistics.median(v) if v else None for f, v in parts.items()}
+                for side, parts in breakdown.get((variant, scenario), {}).items()
+                if side == "current" or has_baseline}
 
             if not has_baseline:
                 row["verdict"] = "no-baseline"
@@ -591,6 +605,20 @@ class Report:
                                f"{fmt(md['current'])} | "
                                f"{fmt(md['currentSpreadPercent'], 1)}% | {fmt(p['current'])} | "
                                f"{fmt(p['currentSpreadPercent'], 1)}% | {fmt(r['fps']['current'], 1)} |")
+            rows = [r for r in s["performance"]
+                    if any(v is not None for v in (r.get("breakdown", {}).get("current") or {}).values())]
+            if rows:
+                out.append("\nWhere the frame time goes (current side, ms, median over runs of each run's median): "
+                           "time blocked in swapchain acquire, submit (waits for the GPU to finish the previous frame), "
+                           "present and the gametest tick sync; CPU = frame time minus those; "
+                           "GPU from timestamp queries (– where unavailable).\n")
+                out.append("| Variant | Scenario | Setup | Frame | Acquire | Submit | Present | Tick sync | CPU | GPU |")
+                out.append("|---|---|---|---|---|---|---|---|---|---|")
+                for r in rows:
+                    b = r["breakdown"]["current"]
+                    out.append(f"| {r['variant']} | {r['scenario']} | {r.get('setup') or '–'} | "
+                               f"{fmt(r['median']['current'])} | " +
+                               " | ".join(fmt(b.get(f)) for f in BREAKDOWN) + " |")
             out.append("")
 
         if s["endurance"]:

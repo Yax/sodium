@@ -97,6 +97,10 @@ public final class TestEnv {
             map.put("only", ONLY);
             map.put("regressionWindow", REGRESSION_WINDOW.toString());
             map.put("benchmarkWindow", WINDOW == null ? "default" : WINDOW.toString());
+            map.put("presentMode", client.windowSurface().currentConfiguration()
+                    .map(configuration -> configuration.presentMode().name()).orElse("none"));
+            map.put("supportedPresentModes", client.windowSurface().supportedPresentModes().stream()
+                    .map(Enum::name).toList());
             return map;
         });
 

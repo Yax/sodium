@@ -80,6 +80,8 @@ die_usage() {
 #   TESTENV_FAKE_SCREENSHOT_CHANGE=1     the current tree draws a white box into every screenshot
 #   TESTENV_FAKE_WORLDGEN                glob as above: that launch reports 7 generated chunks in worldgen.json
 #   TESTENV_FAKE_WORLDGEN_MISSING        glob as above: that launch writes worldgen.json without worldgenChunks
+#   TESTENV_FAKE_OLD_BENCHMARK           glob as above: that launch writes benchmark.json without the per-frame
+#                                        breakdown and histogram (results from before they existed)
 # ---------------------------------------------------------------------------------------------------------------------
 fake_game() {
     local side="$1" api="$2" draw="$3" n="$4" suites="$5" out="$6" run_dir="$7" bench_seconds="$8" only="${9:-}"
@@ -127,7 +129,8 @@ def dump(name, data):
 resolved = {"auto": "VK_MULTIDRAW" if api == "vulkan" else "OPENGL"}.get(draw, draw.upper())
 dump("environment.json", {"graphicsBackend": api, "drawBackend": resolved, "driver": "fake", "device": "fake",
                           "windowWidth": 64, "windowHeight": 36, "renderDistance": 8, "minecraftVersion": "26.4-pre-2",
-                          "javaVersion": "25", "suites": suites})
+                          "javaVersion": "25", "suites": suites, "presentMode": "IMMEDIATE",
+                          "supportedPresentModes": ["IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED"]})
 if "regression" in suites:
     os.makedirs(os.path.join(out, "screenshots"), exist_ok=True)
     scenes = []
@@ -156,6 +159,18 @@ if "benchmark" in suites:
                                           "p999": p99 * 1.5, "max": p99 * 2},
                           "fps": {"mean": 1000 / (med * 1.02)}, "chunkBuilds": {"completed": 100},
                           "heapUsedMb": {"start": 800, "end": 820, "max": 900}})
+        if not any(fnmatch.fnmatchcase(f"{side}/{api}-{draw}/run-{n}", g)
+                   for g in [os.environ.get("TESTENV_FAKE_OLD_BENCHMARK", "")] if g):
+            def part(m):
+                return {"mean": m * 1.02, "median": m, "p95": m * 1.3, "p99": m * 1.6, "max": m * 2}
+            parts = {"acquireMs": 0.05, "submitMs": med * 0.5, "presentMs": 0.2, "tickSyncMs": 0.3}
+            for field, m in parts.items():
+                scenarios[-1][field] = part(m)
+            scenarios[-1]["cpuMs"] = part(med - sum(parts.values()))
+            scenarios[-1]["gpuMs"] = dict(part(med * 0.8), samples=scenarios[-1]["frames"] - 3)
+            histogram = [0] * 51
+            histogram[min(int(med), 50)] = scenarios[-1]["frames"]
+            scenarios[-1]["frameTimeHistogramMs"] = histogram
     dump("benchmark.json", {"scenarios": scenarios})
 if any(fnmatch.fnmatchcase(f"{side}/{api}-{draw}/run-{n}", g) for g in [os.environ.get("TESTENV_FAKE_WORLDGEN_MISSING", "")] if g):
     dump("worldgen.json", {"steps": {}})

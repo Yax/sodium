@@ -176,12 +176,15 @@ All files go to `sodium.testenv.outputDir`. JSON is UTF-8, written atomically (w
   "suites": ["regression", "benchmark"],
   "only": [],
   "regressionWindow": "854x480",
-  "benchmarkWindow": "default"
+  "benchmarkWindow": "default",
+  "presentMode": "IMMEDIATE",
+  "supportedPresentModes": ["IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED"]
 }
 ```
 
 `windowWidth`/`windowHeight` are the window at the start of the first test; `benchmarkWindow` is
-`sodium.testenv.window` or `default`.
+`sodium.testenv.window` or `default`. `presentMode` is the swapchain present mode the game configured (`none` if the
+surface is not configured yet), `supportedPresentModes` what the surface offers.
 
 ### `regression.json` + `screenshots/<scene>.png`
 
@@ -227,6 +230,13 @@ in `RegressionTest.java`):
       "ticksToTerrainReady": 120,
       "frames": 1834,
       "frameTimeMs": {"mean": 16.3, "median": 15.9, "p95": 19.2, "p99": 24.1, "p999": 40.0, "max": 55.2},
+      "acquireMs": {"mean": 1.85, "median": 0.04, "p95": 8.93, "p99": 10.58, "max": 11.78},
+      "submitMs": {"mean": 4.28, "median": 2.33, "p95": 10.62, "p99": 11.25, "max": 13.63},
+      "presentMs": {"mean": 3.77, "median": 2.98, "p95": 9.41, "p99": 9.56, "max": 10.06},
+      "tickSyncMs": {"mean": 0.05, "median": 0.0, "p95": 0.28, "p99": 0.36, "max": 0.42},
+      "cpuMs": {"mean": 2.13, "median": 1.68, "p95": 5.5, "p99": 6.68, "max": 12.87},
+      "gpuMs": {"mean": 10.81, "median": 10.77, "p95": 11.11, "p99": 11.31, "max": 11.91, "samples": 826},
+      "frameTimeHistogramMs": [0, 0, 14, 10, 59, 63, "... 51 counts ..."],
       "fps": {"mean": 61.3},
       "chunkBuilds": {"completed": 0},
       "visibleSections": {"mean": 1520},
@@ -253,6 +263,25 @@ frame of the window. `chunkBuilds.completed` counts mesh builds (not sort-only r
 in the window; `visibleSections.mean` averages Sodium's `getVisibleChunkCount()` over every 16th frame. `static` and
 `rotate` use the `overworld_mountains` view; `fly` goes due east from above spawn at y = 160. The game ticks normally
 during the window; frames that run a tick also wait for the integrated server's tick (framework behaviour).
+
+Per-frame breakdown (see "Frame pacing" below for what it showed), all `{mean, median, p95, p99, max}` in ms over the
+frames of the window, recorded in preallocated arrays by `FrameRecorder` and the test mod's mixins, only inside a
+measurement window (outside it the hooks call straight through and write nothing to the GPU):
+- `acquireMs`, `submitMs`, `presentMs`: time the render thread spends in `GpuSurface.acquireNextTexture()`,
+  `CommandEncoder.submit()` and `GpuSurface.present()` in `Minecraft.renderFrame` (`@WrapOperation`). `submit` includes
+  the queue submission and the wait for the GPU to finish the *previous* frame (on Vulkan,
+  `awaitSubmitCompletion(currentSubmitIndex - 2)` after the index was incremented, so one frame in flight).
+- `tickSyncMs`: the gametest tick synchronisation on the render thread, from the start of
+  `ThreadingImpl.enterPhase(PHASE_TEST)` to the end of `enterPhase(PHASE_TICK)`: waiting for the test thread, running its
+  tasks and waiting for the integrated server's tick.
+- `cpuMs`: frame time minus those four. The frame limiter is not timed: the runner sets `maxFps:260`, which disables it.
+- `gpuMs` (+ `samples`): GPU time from two timestamp queries per frame (`createTimestampQueryPool`, written after
+  acquire and just before `blitFromTexture`, i.e. the same span as the game's own `TimerQuery`), read back up to 4
+  frames later without blocking; frames whose queries were not free or not read back are missing from `samples`. It
+  covers the game's rendering only, not the swapchain blit nor the X server's copy of the window.
+- `frameTimeHistogramMs`: 51 counts; index i counts frames with i ≤ frame time < i + 1 ms, the last one ≥ 50 ms.
+
+Results from before these fields existed have none of them; `report.py` shows "–" for them.
 
 ### `endurance.json`
 
@@ -322,7 +351,7 @@ testenv/run-tests.sh [--quick | --full] [--only NAME[,NAME...]] [--window WxH] [
 - Writes `launch.json` per launch (below). On Ctrl+C or a kill, `run.json` gets `"status": "interrupted"`.
 - Exit code: that of `report.py`; 2 for bad arguments, a build failure or a refused start; 130 when interrupted.
 - Hidden test mode, for working on the runner without a GPU: `TESTENV_FAKE_LAUNCH=1` skips X and Gradle and replaces
-  the game with a stub that writes fake output (knobs `TESTENV_FAKE_HANG`, `_CRASH`, `_FAIL`, `_SLOWDOWN`,
+  the game with a stub that writes fake output (knobs `TESTENV_FAKE_HANG`, `_CRASH`, `_FAIL`, `_SLOWDOWN`, `_OLD_BENCHMARK`,
   `_SCREENSHOT_CHANGE`, documented in `fake_game()`). Also overridable: `TESTENV_RESULTS_ROOT`, `TESTENV_WORK_DIR`,
   `TESTENV_REFERENCES_DIR`, `TESTENV_TIMEOUT_SECONDS`, `TESTENV_ENDURANCE_TIMEOUT_SECONDS`.
 - Ends by running `report.py` and exits with its exit code.
@@ -395,23 +424,44 @@ Python 3 standard library plus Pillow (installed). Never runs the game.
 `improvement`, `within-noise`, `too-few-runs`, `missing-data`, `no-baseline`; per metric `median`/`p99`: `current`,
 `baseline`, `changePercent`, `noisePercent`, `thresholdPercent`, run values), `endurance`, `environment`.
 
+## Frame pacing on the test machine (measured 2026-11-30)
+
+Question: frame times of `static` looked quantised in ~10 ms steps. The game uses present mode `IMMEDIATE`
+(`environment.json`; NVK on X11 offers IMMEDIATE, MAILBOX, FIFO, FIFO_RELAXED), forcing it through
+`MESA_VK_WSI_PRESENT_MODE` gives the same numbers, and ignoring suboptimal swapchains changes nothing. With the per-frame
+breakdown above (Vulkan, render distance 12, 10 s each; medians in ms):
+
+| Window | Frames | Frame mean / median / p99 | Acquire | Submit | Present | Tick sync | CPU | GPU |
+|---|---|---|---|---|---|---|---|---|
+| 854×480 | 824 | 12.1 / 10.8 / 20.4 | 0.05 | 2.2 | 3.2 | 0.0 | 1.7 | 10.8 |
+| 1920×1080 | 470 | 21.3 / 20.3 / 26.8 | 0.05 | 11.4 | 1.9 | 0.0 | 2.6 | 17.5 |
+| 2560×1400 | 332 | 30.2 / 30.2 / 36.4 | 0.06 | 17.6 | 2.4 | 0.1 | 3.3 | 24.2 |
+
+Findings:
+- **The benchmark is GPU-bound.** GPU time per frame is very stable (p99 within 0.6 ms of the median) and the mean frame
+  time is GPU time plus a gap that grows with the window's pixel count: 1.3 ms at 854×480, 3.8 ms at 1920×1080, 6 ms at
+  2560×1400. A debug build with GPU timestamps converted to host time showed the GPU idle between two frames for a
+  median 0.7 / 2.9 / 4.8 ms, about 1.3 ms per megapixel: the swapchain blit and the X server's copy of the window run
+  there, outside the measured span (inference: the two copies, not measured separately). CPU work is 2-4 ms.
+- **The histogram is quantised in ~5 ms steps, not 10**: peaks at 4-5, 9-10, 15 and 20 ms (854×480), 14, 19-20 and
+  25 ms (1920×1080), 24, 30 and 35 ms (2560×1400). Individual frames alternate between these values; their mean is the
+  GPU-bound value above, so the steps cost little throughput. The median just lands on one of the peaks.
+- **Which call sets the steps:** `submit` wakes 0.4-1.3 ms after the GPU finished the previous frame (no quantisation
+  there). The ~5 ms values come from `present` and `acquire`: long presents (> 2 ms) return at about 3-4 or 8-9 ms into
+  the GPU frame that is running (854×480), at 4-5 or 10 ms (1920×1080); long acquires return 1 ms (854×480), 3 ms or
+  5 ms (larger windows) after a GPU frame ends. There is no fixed wall-clock grid (no period between 2 and 12 ms fits the
+  wait ends). The game's own code adds nothing here: `VulkanGpuSurface.present` is one `vkQueuePresentKHR`,
+  `acquireNextTexture` one `vkAcquireNextImageKHR` (timeout 5 s), `submit` one `vkQueueSubmit2` plus `vkWaitSemaphores`
+  on the timeline semaphore of the previous frame. Inference, not verified (tracing the X server and the render thread
+  needs root): Mesa's X11 WSI `present` and `acquire` wait for the X server, whose copy of the window needs the GPU
+  while the game's frame occupies it, so the X server gets its turn only at GPU time-slice boundaries (~4-5 ms apart)
+  or at the end of the game's frame.
+- **2560×1440 (the full X screen) hangs on nouveau:** the window then covers the whole screen, and the run hung in
+  `vkAcquireNextImageKHR` while the kernel logged `disp: chid 1 ... reason 5 [INVALID_STATE]` and `drm: base-0: timeout`
+  (display base channel, i.e. a page flip; inference: Xorg flips full-screen windows instead of copying them). Use at
+  most 2560×1400 until this is understood.
+
 ## Planned work (not implemented yet)
-
-### Frame pacing, CPU and GPU time per frame
-
-At 854x480, frame times stick at 10/20 ms; at 1920x1080 the static view takes 16.9 ms. The working hypothesis is
-that presentation pacing (X11 Present with NVK), not rendering work, sets these steps. To check:
-- list the present modes NVK offers with `vulkaninfo` on `:5`;
-- log the mode the game picks;
-- measure at render distance 2 and at two window sizes;
-- compare with OpenGL.
-
-Planned new `benchmark.json` fields, `cpuTimeMs`, `gpuTimeMs` and `waitMs`:
-- **Wait time** is measured at every point where the render thread blocks: swapchain acquire and present,
-  `VulkanCommandEncoder.awaitSubmitCompletion` / `GlCommandEncoder.awaitSubmit`, the gametest tick synchronisation
-  (`ThreadingImpl.enterPhase`) and the frame limiter.
-- **CPU time** is the frame time minus those waits.
-- **GPU time** comes from the game's own timestamp queries.
 
 ### GPU-heavy scenarios
 
