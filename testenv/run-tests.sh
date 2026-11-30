@@ -17,6 +17,11 @@ BASELINE_DIR="$WORK_DIR/baseline"
 SNAPSHOT_DIR="$WORK_DIR/current"
 DRAW_BACKEND_FILE="common/src/main/java/net/caffeinemc/mods/sodium/client/gpu/device/backend/DrawBackend.java"
 LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/sodium-testenv.lock"
+# The fixed test world: master copies live outside the worktrees (shared by them, safe from 'git clean'); the committed
+# manifest names the master and lists the SHA-256 of every file. See DESIGN.md, "Fixed test world".
+MANIFEST="$SCRIPT_DIR/world.manifest"
+WORLD_ROOT="${TESTENV_WORLD_ROOT:-$HOME/sodium-testenv-worlds}"
+SAVE_NAME="testenv-world"   # TestWorld.SAVE_NAME
 
 # Names accepted by --only. Keep in sync with RegressionTest.SCENES and BenchmarkTest.SCENARIOS (the test mod also
 # rejects unknown names). Opt-in scenarios only run when named.
@@ -73,6 +78,8 @@ die_usage() {
 #                                        + "Game crashed" in the log, exit 1) or fails at startup (exit 1, no output).
 #   TESTENV_FAKE_SLOWDOWN                factor applied to the current tree's frame times (default 1.0)
 #   TESTENV_FAKE_SCREENSHOT_CHANGE=1     the current tree draws a white box into every screenshot
+#   TESTENV_FAKE_WORLDGEN                glob as above: that launch reports 7 generated chunks in worldgen.json
+#   TESTENV_FAKE_WORLDGEN_MISSING        glob as above: that launch writes worldgen.json without worldgenChunks
 # ---------------------------------------------------------------------------------------------------------------------
 fake_game() {
     local side="$1" api="$2" draw="$3" n="$4" suites="$5" out="$6" run_dir="$7" bench_seconds="$8" only="${9:-}"
@@ -103,7 +110,7 @@ fake_game() {
     fi
 
     python3 -I - "$side" "$api" "$draw" "$n" "$suites" "$out" "$run_dir" "$bench_seconds" "$only" <<'EOF'
-import json, os, random, sys
+import fnmatch, json, os, random, sys
 from PIL import Image, ImageDraw
 side, api, draw, n, suites, out, run_dir, bench_seconds, only = sys.argv[1:]
 suites = suites.split(",")
@@ -150,6 +157,12 @@ if "benchmark" in suites:
                           "fps": {"mean": 1000 / (med * 1.02)}, "chunkBuilds": {"completed": 100},
                           "heapUsedMb": {"start": 800, "end": 820, "max": 900}})
     dump("benchmark.json", {"scenarios": scenarios})
+if any(fnmatch.fnmatchcase(f"{side}/{api}-{draw}/run-{n}", g) for g in [os.environ.get("TESTENV_FAKE_WORLDGEN_MISSING", "")] if g):
+    dump("worldgen.json", {"steps": {}})
+else:
+    generated = 7 if any(fnmatch.fnmatchcase(f"{side}/{api}-{draw}/run-{n}", g)
+                         for g in [os.environ.get("TESTENV_FAKE_WORLDGEN", "")] if g) else 0
+    dump("worldgen.json", {"worldgenChunks": generated, "steps": {"terrain": generated} if generated else {}})
 if "endurance" in suites:
     dump("endurance.json", {"minutes": 1, "loops": 2, "frames": 5000,
                             "frameTimeMs": {"median": 16.0, "p99": 26.0, "max": 100.0},
@@ -243,6 +256,7 @@ write_run_json() {
     RJ_REPO="$REPO_DIR" RJ_SHA="$CURRENT_SHA" RJ_BRANCH="$CURRENT_BRANCH" RJ_DIRTY="$CURRENT_DIRTY" \
     RJ_BREF="$BASELINE_REF" RJ_BSHA="$BASELINE_SHA" RJ_BDIR="$BASELINE_DIR" \
     RJ_BPATCHED="$(printf '%s\n' "${BASELINE_PATCHED[@]+"${BASELINE_PATCHED[@]}"}")" \
+    RJ_WORLD="$WORLD_NAME" RJ_MASTER="$MASTER_WORLD" RJ_VERIFY="$WORLD_VERIFY_SECONDS" \
     python3 -I - "$RESULTS/run.json" <<'EOF'
 import datetime, json, os, sys
 e = os.environ
@@ -268,6 +282,8 @@ data = {
     "baseline": None if not e["RJ_BREF"] else {
         "ref": e["RJ_BREF"], "sha": e["RJ_BSHA"], "worktree": e["RJ_BDIR"],
         "patchedFromCurrent": lines(e["RJ_BPATCHED"])},
+    "world": None if not e["RJ_WORLD"] else {
+        "name": e["RJ_WORLD"], "master": e["RJ_MASTER"], "verifySeconds": float(e["RJ_VERIFY"])},
     "startTime": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
     "endTime": None,
     "status": "running",
@@ -320,6 +336,16 @@ prepare_baseline() {
         echo "  Baseline has no test mod: copied fabric/src/gametest and fabric/build.gradle.kts from the working tree."
     fi
 
+    # A test mod from before the fixed world creates (and generates) its own world: give it the current one.
+    if ! grep -q 'TestWorldSaveImpl' "$BASELINE_DIR/fabric/src/gametest/java/net/caffeinemc/mods/sodium/testenv/TestWorld.java" \
+            2> /dev/null; then
+        rm -rf "$BASELINE_DIR/fabric/src/gametest"
+        cp -r "$REPO_DIR/fabric/src/gametest" "$BASELINE_DIR/fabric/src/gametest"
+        cp "$REPO_DIR/fabric/build.gradle.kts" "$BASELINE_DIR/fabric/build.gradle.kts"
+        BASELINE_PATCHED+=("fabric/src/gametest" "fabric/build.gradle.kts")
+        echo "  Baseline's test mod does not use the fixed world: copied fabric/src/gametest and fabric/build.gradle.kts."
+    fi
+
     # A forced draw path needs the sodium.debug.drawBackend switch; without it the baseline would silently use 'auto'.
     local need_switch=0 d
     for d in "${DRAWS[@]}"; do
@@ -357,6 +383,45 @@ prepare_snapshot() {
     git -C "$REPO_DIR" ls-files -z --cached --others --exclude-standard \
         | rsync -a --from0 --files-from=- --ignore-missing-args "$REPO_DIR/" "$SNAPSHOT_DIR/"
     git -C "$REPO_DIR" ls-files -z --deleted | (cd "$SNAPSHOT_DIR" && xargs -0 -r rm -f --)
+}
+
+# Checks the master world against testenv/world.manifest (every file's SHA-256, no extra files) and sets MASTER_WORLD.
+# Exits 2 if the manifest or the master is missing or differs: tests never run on any other world.
+verify_world() {
+    local start_ns hashes listed actual bad mc_tree mc_world
+    start_ns=$(date +%s%N)
+    [[ -f "$MANIFEST" ]] || die "No $MANIFEST: there is no test world for this tree. Generate it with testenv/make-world.sh."
+    WORLD_NAME="$(sed -n 's/^world: //p' "$MANIFEST")"
+    mc_world="$(sed -n 's/^minecraftVersion: //p' "$MANIFEST")"
+    [[ -n "$WORLD_NAME" && -n "$mc_world" ]] || die "$MANIFEST is broken (no 'world:' or 'minecraftVersion:' line)."
+    mc_tree="$(sed -n 's/.*val MINECRAFT_VERSION: String = "\([^"]*\)".*/\1/p' \
+        "$REPO_DIR/buildSrc/src/main/kotlin/BuildConfig.kt")"
+    [[ "$mc_world" == "$mc_tree" ]] \
+        || die "The test world is for Minecraft $mc_world, this tree builds $mc_tree. Run testenv/make-world.sh."
+    MASTER_WORLD="$WORLD_ROOT/$WORLD_NAME"
+    [[ -d "$MASTER_WORLD" ]] || die "The master test world $MASTER_WORLD is missing. Restore it from a backup, or \
+generate it with testenv/make-world.sh (a new world needs new reference screenshots unless its files match the manifest)."
+
+    hashes="$(mktemp)"
+    grep -E '^[0-9a-f]{64}  ' "$MANIFEST" > "$hashes" || true
+    [[ -s "$hashes" ]] || { rm -f "$hashes"; die "$MANIFEST lists no files."; }
+    listed="$(cut -c67- "$hashes" | LC_ALL=C sort)"
+    actual="$(cd "$MASTER_WORLD" && find . -type f -printf '%P\n' | LC_ALL=C sort)"
+    if [[ "$listed" != "$actual" ]]; then
+        rm -f "$hashes"
+        echo "Files of $MASTER_WORLD that differ from the manifest (< manifest only, > master only):" >&2
+        diff <(echo "$listed") <(echo "$actual") | grep '^[<>]' | head -n 20 >&2
+        die "The master test world does not match $MANIFEST. Restore it, or regenerate with testenv/make-world.sh."
+    fi
+    if ! bad="$(cd "$MASTER_WORLD" && sha256sum --quiet --strict -c "$hashes" 2>&1)"; then
+        rm -f "$hashes"
+        echo "$bad" | head -n 20 >&2
+        die "The master test world $MASTER_WORLD differs from $MANIFEST (see above). Restore it, or regenerate with testenv/make-world.sh."
+    fi
+    rm -f "$hashes"
+    WORLD_VERIFY_SECONDS="$(( ($(date +%s%N) - start_ns) / 1000000 ))"
+    WORLD_VERIFY_SECONDS="$(printf '%d.%03d' $((WORLD_VERIFY_SECONDS / 1000)) $((WORLD_VERIFY_SECONDS % 1000)))"
+    echo "Test world: $MASTER_WORLD ($(wc -l < <(echo "$actual")) files verified in $WORLD_VERIFY_SECONDS s)"
 }
 
 build_tree() {
@@ -400,9 +465,20 @@ launch() {
     run_dir="$(game_run_dir "$side" "$tree")"
 
     mkdir -p "$out"
+    if [[ -d "$run_dir" ]]; then chmod -R u+w "$run_dir"; fi
     rm -rf "$run_dir"
     mkdir -p "$run_dir"
     printf '%s\n' 'pauseOnLostFocus:false' 'enableVsync:false' 'maxFps:260' > "$run_dir/options.txt"
+
+    # A fresh copy of the master world for every launch; the game never opens the master (it is read-only, too).
+    local copy_ms=0 copy_start
+    if [[ -n "$MASTER_WORLD" ]]; then
+        copy_start=$(date +%s%N)
+        mkdir -p "$run_dir/saves"
+        cp -r --reflink=auto "$MASTER_WORLD" "$run_dir/saves/$SAVE_NAME"
+        chmod -R u+w "$run_dir/saves/$SAVE_NAME"
+        copy_ms=$(( ($(date +%s%N) - copy_start) / 1000000 ))
+    fi
 
     LAUNCH_INDEX=$((LAUNCH_INDEX + 1))
     printf '[%2d/%d] %-8s %-20s %-36s run %d/%d ... ' "$LAUNCH_INDEX" "$LAUNCH_TOTAL" "$side" "$variant" \
@@ -460,7 +536,8 @@ launch() {
   "exitCode": $rc,
   "timedOut": $timed_out,
   "timeoutSeconds": $timeout_s,
-  "durationSeconds": $duration
+  "durationSeconds": $duration,
+  "worldCopySeconds": $(printf '%d.%03d' $((copy_ms / 1000)) $((copy_ms % 1000)))
 }
 EOF
 
@@ -645,6 +722,15 @@ main() {
         if [[ -n "$(game_pids)" ]]; then
             die "A client game test is already running (PID $(game_pids | tr '\n' ' ')). Stop it first."
         fi
+    fi
+
+    WORLD_NAME=""
+    MASTER_WORLD=""
+    WORLD_VERIFY_SECONDS=0
+    if [[ "$FAKE" == 1 ]]; then
+        echo "Fake mode: the test world is not checked or copied."
+    else
+        verify_world
     fi
 
     local results_base suffix=2

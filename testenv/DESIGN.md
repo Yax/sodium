@@ -87,14 +87,50 @@ the renderer is created.
 
 ## Worlds
 
-Tests do **not** use the framework's "consistent settings" world (it is superflat). Each suite creates its own normal
-world with: seed `sodium-testenv`, default world preset, structures on, no bonus chest, creative mode, cheats on,
-difficulty peaceful. Game rules set at world creation (names as in 26.3 and 26.4-pre-2): `advance_time false`,
-`advance_weather false`, `spawn_mobs false`, `spawn_patrols false`, `spawn_wandering_traders false`,
-`random_tick_speed 0`, `fire_spread_radius_around_player 0`, `mob_drops false`, `respawn_radius 0`. Then once per world:
-`/time set 6000`, `/weather clear`, `/gamemode spectator @a`, HUD hidden (`gui.hud.toggle()`; 26.3 and 26.4-pre-2
-have no `options.hideGui`), fixed FOV 70. Changing the render distance is followed by `options.broadcastOptions()`,
-otherwise the server keeps sending chunks for the old distance. Every command must succeed, or the test fails.
+### Fixed test world
+
+All tests run on **one pre-generated world: the same region files on every run**. No test generates terrain.
+
+- **Generation** is a separate, explicit step, `testenv/make-world.sh`, never called by `run-tests.sh`. It runs the
+  plain Minecraft dedicated server (the official server jar from Loom's cache; no mods, no GPU, no X) and types
+  commands on its console. Nothing in it replaces what the game does:
+  - `server.properties`: seed `sodium-testenv`, default world type, structures on, creative, peaceful.
+  - `/forceload add` makes the game generate the terrain, in tiles of 16×16 chunks (the command's limit), six tiles
+    at a time. A tile is complete when a function with one `execute unless loaded … run return fail` line per chunk
+    reaches its last line; then the tile is released with `/forceload remove`.
+  - The data pack `testenv/world-datapack/` (copied into the world) has two functions. `testenv:setup` sets the game
+    rules (`advance_time false`, `advance_weather false`, `spawn_mobs false`, `spawn_patrols false`,
+    `spawn_wandering_traders false`, `random_tick_speed 0`, `fire_spread_radius_around_player 0`, `mob_drops false`,
+    `respawn_radius 0`), `time set 6000` and `weather clear`. `testenv:build` builds the scenes `water_and_glass`,
+    `block_entities` and `fluids` with `/fill` and `/setblock`; the server then runs 40 s so that water and lava
+    flow out.
+  - After `save-all flush` and `stop`, the script deletes the `entities` region folders (so the world has no mobs),
+    the per-tile functions and the player files.
+- **What is generated:** every chunk within 34 chunks (render distance 32 + 2) of each place listed in
+  `world.manifest` (`place:` lines: the scene and benchmark positions, plus reserved places for a jungle, a dark
+  forest, an ocean and a biome border view) and of the 3000-block `fly` corridor. 207 tiles, 52,992 chunks, about
+  6 minutes, about 610 MB. The camera positions of the tests are in `WorldLayout.java`; a new position outside these
+  areas needs a new world (bump `WORLD_VERSION` in `make-world.sh`).
+- **Storage:** the master world is not in git. It is in `${TESTENV_WORLD_ROOT:-~/sodium-testenv-worlds}/<mcVersion>-v<N>/`,
+  read-only, outside the worktrees (so they share it and `git clean` cannot delete it). The committed
+  `testenv/world.manifest` names it and lists the SHA-256 of every file. `run-tests.sh` checks the master against the
+  manifest before every run (about 3 s) and exits 2 if the world is missing, has extra or missing files, differs, or
+  is for another Minecraft version than the tree builds. Keep a backup of the master: a regenerated world is not
+  guaranteed to be identical (world generation runs on several threads), and a different world needs new references.
+- **Per launch:** the runner copies the master into the run directory (`saves/testenv-world/`, well under a second)
+  for current and baseline. The game never opens the master. `TestWorld.open` opens the copy with
+  `new TestWorldSaveImpl(context, path).open()`; this is a Fabric gametest internal class, because the public API
+  can only open worlds it created itself. Then, once per world: `/gamemode spectator @a`, HUD hidden
+  (`gui.hud.toggle()`; 26.3 and 26.4-pre-2 have no `options.hideGui`), fixed FOV 70.
+- **Guard:** `ChunkStepMixin` counts chunks that run a terrain generation step in the game's JVM, and the test mod
+  writes `worldgen.json` (`worldgenChunks`, `steps`). `report.py` fails any launch where the count is above 0 or the
+  file is missing (failure category `worldgen`).
+- **A baseline from before the fixed world** gets the current test mod copied in (listed in `summary.md`).
+- **Minecraft version change:** generate a new world with `make-world.sh` on the new version and accept new
+  references. Converting a master world to a newer version is not implemented.
+
+Changing the render distance is followed by `options.broadcastOptions()`, otherwise the server keeps sending chunks
+for the old distance. Every command must succeed, or the test fails.
 
 "Terrain ready" means: for 10 consecutive ticks, every chunk the server sends for the current render distance (the
 circle of `ChunkTrackingView.isInViewDistance`) is loaded on the client, the client's light update queue is empty and
@@ -111,11 +147,9 @@ no particles are added, and banners don't sway (fixed game time). Before each sc
 removed (animals generated with the terrain, villagers, item frames, ...). Benchmarks and endurance run with all of
 this enabled again.
 
-Remaining noise between two runs of the same build (pixels differing by more than 16): about 0.03% or less for every
-scene except `overworld_mountains`, which differs by about 1.2–1.8% because some distant trees and snow layers generate
-differently from run to run (world generation runs on several threads, and some features depend on what neighbouring
-chunks already contain). `report.py` therefore allows 3% differing pixels for this scene
-(`SCENE_MAX_DIFFERING_FRACTION`); every other scene keeps the 0.5% limit. The `nether` view was chosen to avoid the same problem with basalt and glowstone.
+Because the world is fixed, two runs of the same build give the same pictures: on 2026-11-30 a second run of all
+seven scenes on both Vulkan draw paths had 0.000% differing pixels in every scene (largest channel difference 7, in
+`nether`). Every scene uses the 0.5% limit.
 
 ### Known log noise
 
@@ -363,32 +397,6 @@ Python 3 standard library plus Pillow (installed). Never runs the game.
 
 ## Planned work (not implemented yet)
 
-### Fixed test world (required before any new scenario)
-
-All tests must run on **one pre-generated world: the same region files on every run**. No test may generate terrain.
-Today's tests still create a new world per launch, which is why `overworld_mountains` and `nether` can differ between
-runs (trees, bastion pieces).
-
-- **Generation** is a separate, explicit step, `testenv/make-world.sh`, never called by `run-tests.sh`. It runs a
-  dedicated server (`:fabric:runServer`, no GPU) with a generator in the test mod: seed `sodium-testenv`, the current
-  game rules, every chunk to full status within radius 34 (render distance 32 + 2) of each scene and benchmark point,
-  the nether scene, and the 3000-block fly corridor. It then builds the command-built structures, lets fluids settle
-  (600 ticks), removes entities, saves and stops.
-- **Storage:** about 25–30k chunks, roughly 150–400 MB, so not in git. The world lives in
-  `testenv/world/<mcVersion>-v<N>/` (git-ignored, with a backup elsewhere). A committed `testenv/world.manifest` holds the
-  seed, Minecraft version, generator version and the SHA-256 of every region file. `run-tests.sh` checks it before each
-  run and refuses to start if the world is missing or different.
-- **Per launch:** the runner copies the master world into the run directory (`saves/testenv-world/`) for both
-  current and baseline. The game never opens the master. Tests open it with
-  `new TestWorldSaveImpl(context, path).open()` (Fabric gametest internals; there is no public API for existing saves).
-- **Guard:** a test-mod mixin counts generated chunks (`fillFromNoise`) and writes `worldgenChunks`. The report fails
-  any launch where it is above 0.
-- **Minecraft version change:** `make-world.sh --upgrade` runs the server with `--forceUpgrade --eraseCache` on a
-  copy and writes a new master and manifest. Keep one master per version, because an older baseline cannot open a
-  newer world.
-- **Afterwards:** regenerate the reference screenshots once from the fixed world, and put `overworld_mountains` back
-  to the default 0.5% limit.
-
 ### Frame pacing, CPU and GPU time per frame
 
 At 854x480, frame times stick at 10/20 ms; at 1920x1080 the static view takes 16.9 ms. The working hypothesis is
@@ -405,6 +413,6 @@ Planned new `benchmark.json` fields, `cpuTimeMs`, `gpuTimeMs` and `waitMs`:
 - **CPU time** is the frame time minus those waits.
 - **GPU time** comes from the game's own timestamp queries.
 
-### GPU-heavy scenarios (on the fixed world)
+### GPU-heavy scenarios
 
 `static_rd32`, `fly_rd24`, a dense forest or jungle view and an ocean view, all at 1920x1080 (`--window`).

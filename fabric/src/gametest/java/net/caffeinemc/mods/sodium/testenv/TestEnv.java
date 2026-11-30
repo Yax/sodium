@@ -103,6 +103,22 @@ public final class TestEnv {
         writeJson("environment.json", environment);
     }
 
+    /**
+     * Writes worldgen.json: chunks generated in this launch so far (must be 0, see {@link WorldgenGuard}) and how often
+     * each generation step ran.
+     */
+    public static void writeWorldgen() {
+        Map<String, Object> worldgen = new LinkedHashMap<>();
+        worldgen.put("worldgenChunks", WorldgenGuard.generatedChunks());
+        worldgen.put("steps", WorldgenGuard.stepCounts());
+        writeJson("worldgen.json", worldgen);
+
+        if (WorldgenGuard.generatedChunks() > 0) {
+            LOGGER.error("{} chunks were generated during this launch; tests must only use the pre-generated world",
+                    WorldgenGuard.generatedChunks());
+        }
+    }
+
     public static boolean isSuiteEnabled(String suite) {
         return SUITES.contains(suite);
     }

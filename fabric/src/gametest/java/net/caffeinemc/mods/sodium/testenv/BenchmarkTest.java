@@ -26,9 +26,8 @@ public class BenchmarkTest implements FabricClientGameTest {
 
     // Static view and turn: the overworld_mountains view, above the jagged peaks.
     public static final Pose STATIC_POSE = RegressionTest.MOUNTAINS;
-    // Flight: from above spawn due east (+X) at y = 160, looking down at the terrain ahead: plains, forests, then
-    // mountains, where the camera passes through the terrain (spectator mode) after about 2400 blocks.
-    public static final Pose FLY_START = new Pose(-47.5, 160, -143.5, 270, 20);
+    // Flight: from above spawn due east (+X), see WorldLayout. The fly corridor is pre-generated for 3000 blocks.
+    public static final Pose FLY_START = WorldLayout.FLY_START;
 
     public static final List<Scenario> SCENARIOS = List.of(
             new Scenario("static", STATIC_POSE, RENDER_DISTANCE, SMALL_WINDOW, true,
@@ -37,8 +36,8 @@ public class BenchmarkTest implements FabricClientGameTest {
                     seconds -> CameraPath.rotate(STATIC_POSE, seconds)),
             new Scenario("fly", FLY_START, RENDER_DISTANCE, SMALL_WINDOW, true,
                     seconds -> CameraPath.fly(FLY_START, FLY_SPEED, 0)));
-    // GPU-heavy scenarios (render distance 24-32, LARGE_WINDOW, runByDefault false until they are cheap) come with
-    // the pre-generated world; see testenv/DESIGN.md.
+    // GPU-heavy scenarios (render distance 24-32, LARGE_WINDOW, runByDefault false until they are cheap) are planned;
+    // the world already has their places (the "reserved" places in testenv/world.manifest), see testenv/DESIGN.md.
 
     public static final List<String> SCENARIO_NAMES = SCENARIOS.stream().map(Scenario::name).toList();
 
@@ -60,7 +59,7 @@ public class BenchmarkTest implements FabricClientGameTest {
             return;
         }
 
-        try (TestWorld world = TestWorld.create(context)) {
+        try (TestWorld world = TestWorld.open(context)) {
             for (Scenario scenario : scenarios) {
                 results.add(measure(context, world, scenario, seconds));
                 TestEnv.writeJson("benchmark.json", Map.of("scenarios", results));

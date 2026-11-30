@@ -5,6 +5,9 @@
   "injectors": {
     "defaultRequire": 1
   },
+  "mixins": [
+    "ChunkStepMixin"
+  ],
   "client": [
     "BannerRendererMixin",
     "ClientLevelAccessor",

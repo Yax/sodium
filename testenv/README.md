@@ -75,11 +75,28 @@ testenv/run-tests.sh --baseline dev               # also run 'dev' (alternating)
 testenv/run-tests.sh --full --baseline HEAD~1     # + 30 min endurance, 60 s benchmarks, 5 runs
 testenv/run-tests.sh --api vulkan,opengl --draw-backend auto,vk_indirect
 testenv/run-tests.sh --update-references          # accept the current screenshots as references
-testenv/run-tests.sh --only fluids                # one regression scene: about 40 s in total
+testenv/run-tests.sh --only fluids                # one regression scene
 testenv/run-tests.sh --only static --benchmark-seconds 10   # one benchmark scenario, one launch: about 1 minute
 testenv/run-tests.sh --only static --window 1920x1080       # benchmark at a larger window (render size)
 testenv/report.py testenv/results/<dir>           # re-judge an existing results directory
 ```
+
+### The test world
+
+Tests never generate terrain. They run on one pre-generated world, kept outside git in
+`~/sodium-testenv-worlds/<mcVersion>-v<N>/` (about 610 MB; `TESTENV_WORLD_ROOT` changes the location). The committed
+`testenv/world.manifest` lists the SHA-256 of every file of it. `run-tests.sh` checks the world before every run and
+refuses to start if it is missing or different; each launch gets its own copy, and the report fails a launch that
+generated a chunk.
+
+```
+testenv/make-world.sh           # generate the world (about 6 minutes, no GPU); refuses if it already exists
+testenv/make-world.sh --force   # replace it: commit the new manifest, then run --update-references
+```
+
+`make-world.sh` runs the plain Minecraft server and types `/forceload` and two data pack functions
+(`testenv/world-datapack/`) on its console. Keep a backup of the world: a regenerated one may differ in details, and
+then the reference screenshots must be accepted again.
 
 Results are in `testenv/results/<time>-<sha>/` (git-ignored). Start with `summary.md`: the verdict is on top, then
 failures, then tables for launches, screenshots (with links to diff images in `diffs/`), performance and endurance.
@@ -88,8 +105,7 @@ Each launch's files (game output, `gradle.log`, `latest.log`, crash reports) are
 
 - A screenshot fails if more than 0.5% of its pixels differ from `testenv/references/` by more than 16 in a channel.
   New scenes are reported as `new`; accept them with `--update-references` and commit the PNGs.
-  The references in the tree were made on Minecraft 26.3. On 26.4-pre-2 the `fluids` scene still passes
-  (0.36% differing pixels); the other scenes have not been compared yet.
+  The references were made on Minecraft 26.4-pre-2 from the fixed world `26.4-pre-2-v1`.
 - Performance is only judged against `--baseline`, with at least 3 runs per side: a frame time change must be larger
   than both the baseline's own run-to-run spread and 3% (median) or 5% (p99).
 - The baseline is built in `testenv/.work/baseline/` (kept between runs). If it has no test mod, the current one is

@@ -3,37 +3,36 @@ package net.caffeinemc.mods.sodium.testenv;
 import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.impl.client.gametest.world.TestWorldSaveImpl;
 import net.caffeinemc.mods.sodium.testenv.mixin.ClientLevelAccessor;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
-import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.level.gamerules.GameRules;
-import net.minecraft.world.level.levelgen.presets.WorldPresets;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 
 /**
- * A normal (not superflat) singleplayer world set up as described in testenv/DESIGN.md ("Worlds"), with helpers to
+ * The fixed, pre-generated test world (testenv/DESIGN.md, "Fixed test world"), opened in singleplayer, with helpers to
  * run commands, move the camera and wait for terrain.
  */
 public final class TestWorld implements AutoCloseable {
-    public static final String SEED = "sodium-testenv";
+    /** Directory name of the test world under {@code saves/}, written by testenv/run-tests.sh. */
+    public static final String SAVE_NAME = "testenv-world";
     /** How long to wait for terrain before giving up (2 minutes). */
     public static final int TERRAIN_TIMEOUT_TICKS = 20 * 120;
     private static final int TERRAIN_STABLE_TICKS = 10;
@@ -53,43 +52,30 @@ public final class TestWorld implements AutoCloseable {
         this.singleplayer = singleplayer;
     }
 
-    public static TestWorld create(ClientGameTestContext context) {
-        TestSingleplayerContext singleplayer = context.worldBuilder()
-                .setUseConsistentSettings(false)
-                .adjustSettings(TestWorld::configure)
-                .create();
+    /**
+     * Opens the fixed test world that testenv/run-tests.sh copied to {@code saves/}{@value #SAVE_NAME} (a fresh copy of
+     * the master world for every launch; see testenv/DESIGN.md, "Fixed test world"), and prepares the client
+     * (run-tests.sh has checked the world against testenv/world.manifest). Nothing is generated or built here: terrain, structures, game rules, time and weather are
+     * all in the save.
+     */
+    public static TestWorld open(ClientGameTestContext context) {
+        Path save = context.computeOnClient(client -> client.getLevelSource().getLevelPath(SAVE_NAME));
+
+        if (!Files.isRegularFile(save.resolve("level.dat"))) {
+            throw new IllegalStateException("No test world at " + save + ": testenv/run-tests.sh copies it there " +
+                    "before each launch (the master world is made by testenv/make-world.sh)");
+        }
+
+        // Fabric's gametest API has no public way to open an existing save; this is what TestWorldBuilder.create()
+        // uses after creating a world.
+        TestSingleplayerContext singleplayer = new TestWorldSaveImpl(context, save).open();
         TestWorld world = new TestWorld(context, singleplayer);
         world.prepare();
         return world;
     }
 
-    private static void configure(WorldCreationUiState state) {
-        state.setWorldType(new WorldCreationUiState.WorldTypeEntry(state.getSettings().worldgenLoadContext()
-                .lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL)));
-        state.setSeed(SEED);
-        state.setGenerateStructures(true);
-        state.setBonusChest(false);
-        state.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
-        state.setAllowCommands(true);
-        // Peaceful plus no mob spawning keeps moving entities out of the pictures.
-        state.setDifficulty(Difficulty.PEACEFUL);
-
-        GameRules rules = state.getGameRules();
-        rules.set(GameRules.ADVANCE_TIME, false, null);
-        rules.set(GameRules.ADVANCE_WEATHER, false, null);
-        rules.set(GameRules.SPAWN_MOBS, false, null);
-        rules.set(GameRules.SPAWN_PATROLS, false, null);
-        rules.set(GameRules.SPAWN_WANDERING_TRADERS, false, null);
-        // No random ticks (grass spread, crops, fire, leaf decay) and no fire spread, so the world does not change.
-        rules.set(GameRules.RANDOM_TICK_SPEED, 0, null);
-        rules.set(GameRules.FIRE_SPREAD_RADIUS_AROUND_PLAYER, 0, null);
-        rules.set(GameRules.MOB_DROPS, false, null);
-        rules.set(GameRules.RESPAWN_RADIUS, 0, null);
-    }
-
     private void prepare() {
-        this.command("time set 6000");
-        this.command("weather clear");
+        // The player is not part of the master world (it was made by a dedicated server), so set its game mode here.
         this.command("gamemode spectator @a");
         this.context.runOnClient(client -> {
             client.options.fov().set(70);
@@ -212,8 +198,16 @@ public final class TestWorld implements AutoCloseable {
         return this.context.computeOnClient(client -> SodiumWorldRenderer.instance().getVisibleChunkCount());
     }
 
+    /**
+     * Closes the world (the game saves it, but only into the run directory's copy) and writes worldgen.json with the
+     * number of chunks generated in this launch so far, which must be 0.
+     */
     @Override
     public void close() {
-        this.singleplayer.close();
+        try {
+            this.singleplayer.close();
+        } finally {
+            TestEnv.writeWorldgen();
+        }
     }
 }

@@ -30,7 +30,7 @@ public class EnduranceTest implements FabricClientGameTest {
         FrameRecorder recorder = null;
         boolean completed = false;
 
-        try (TestWorld world = TestWorld.create(context)) {
+        try (TestWorld world = TestWorld.open(context)) {
             TestEnv.resizeWindow(context, TestEnv.WINDOW != null ? TestEnv.WINDOW : BenchmarkTest.SMALL_WINDOW);
             world.setRenderDistance(BenchmarkTest.RENDER_DISTANCE);
             world.teleport(Level.OVERWORLD, BenchmarkTest.FLY_START);

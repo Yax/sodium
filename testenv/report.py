@@ -29,10 +29,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 
 PIXEL_THRESHOLD = 16          # a pixel differs if its largest channel difference is above this (of 255)
 MAX_DIFFERING_FRACTION = 0.005  # a scene fails if more than 0.5% of its pixels differ
-# Scenes whose content is not fully reproducible get their own limit (see DESIGN.md, "Reproducible screenshots").
-SCENE_MAX_DIFFERING_FRACTION = {
-    "overworld_mountains": 0.03,  # distant trees and snow generate differently between runs (~1.2-1.8%)
-}
+# Scenes that need their own limit. Empty since the tests run on the fixed world (DESIGN.md, "Fixed test world").
+SCENE_MAX_DIFFERING_FRACTION = {}
 MEDIAN_MIN_CHANGE = 3.0       # percent; regression/improvement threshold for the median frame time (at least)
 P99_MIN_CHANGE = 5.0          # percent; same for p99
 MIN_RUNS = 3                  # fewer benchmark runs per side: report numbers, never fail
@@ -156,7 +154,8 @@ class Report:
         suites = launch.get("suites") or []
         entry = {"side": side, "variant": variant, "run": n, "path": self.rel(run_dir), "suites": suites,
                  "exitCode": launch.get("exitCode"), "timedOut": bool(launch.get("timedOut")),
-                 "durationSeconds": launch.get("durationSeconds"), "problems": [], "crashReports": [],
+                 "durationSeconds": launch.get("durationSeconds"), "worldCopySeconds": launch.get("worldCopySeconds"),
+                 "problems": [], "crashReports": [],
                  "logMatches": [], "outputs": {}}
         problems = entry["problems"]
 
@@ -191,16 +190,35 @@ class Report:
             for label, count in counts.items():
                 problems.append(f"{log_file.name}: {count} line(s) with '{label}'")
 
-        wanted = ["environment"] + [s for s in ("regression", "benchmark", "endurance") if s in suites]
+        wanted = ["environment", "worldgen"] + [s for s in ("regression", "benchmark", "endurance") if s in suites]
         for name in wanted:
             data, problem = load_json(run_dir / f"{name}.json")
             entry["outputs"][name] = data
             if problem:
                 problems.append(problem)
 
+        # Tests run on the pre-generated world only: any generated chunk fails the launch (DESIGN.md, "Fixed test
+        # world"). A missing worldgen.json is already a problem above.
+        worldgen = entry["outputs"].get("worldgen")
+        entry["worldgenChunks"] = None
+        if isinstance(worldgen, dict):
+            chunks = worldgen.get("worldgenChunks")
+            if not isinstance(chunks, int) or isinstance(chunks, bool):
+                problems.append("worldgen.json has no worldgenChunks")
+                self.fail("worldgen", f"{side} {variant} run-{n}: worldgen.json has no worldgenChunks, so it is "
+                                      "unknown whether terrain was generated")
+            else:
+                entry["worldgenChunks"] = chunks
+                if chunks > 0:
+                    problems.append(f"{chunks} chunk(s) generated")
+                    self.fail("worldgen", f"{side} {variant} run-{n}: {chunks} chunk(s) were generated during the "
+                                          "launch; tests must only use the pre-generated world (steps: "
+                                          f"{worldgen.get('steps')})")
+
         entry["verdict"] = "fail" if problems else "ok"
-        if problems:
-            self.fail("stability", f"{side} {variant} run-{n}: " + "; ".join(problems))
+        stability = [p for p in problems if "chunk(s) generated" not in p and "worldgenChunks" not in p]
+        if stability:
+            self.fail("stability", f"{side} {variant} run-{n}: " + "; ".join(stability))
         self.launches.append(entry)
         return entry
 
@@ -453,7 +471,7 @@ class Report:
             "generated": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "resultsDir": str(self.dir),
             "run": {k: run.get(k) for k in ("mode", "suites", "only", "window", "repeats", "variants", "current",
-                                             "baseline", "startTime", "endTime", "status", "fake")},
+                                             "baseline", "world", "startTime", "endTime", "status", "fake")},
             "thresholds": {"pixelThreshold": PIXEL_THRESHOLD, "maxDifferingPercent": MAX_DIFFERING_FRACTION * 100,
                            "medianMinChangePercent": MEDIAN_MIN_CHANGE, "p99MinChangePercent": P99_MIN_CHANGE,
                            "minRuns": MIN_RUNS, "maxHeapGrowthPercent": MAX_HEAP_GROWTH},
@@ -489,6 +507,11 @@ class Report:
             lines.append(f"Only: {', '.join(run['only'])} (everything else was not run and is not judged)")
         if run.get("window"):
             lines.append(f"Benchmark window: {run['window']}")
+        if run.get("world"):
+            w = run["world"]
+            lines.append(f"World: `{w.get('name')}` (verified in {w.get('verifySeconds')} s)")
+        elif run.get("fake"):
+            lines.append("World: not checked (fake mode)")
         if run.get("startTime"):
             lines.append(f"Time: {run.get('startTime')} to {run.get('endTime') or '?'} ({run.get('status')})")
         if run.get("fake"):
@@ -508,12 +531,15 @@ class Report:
 
         if s["launches"]:
             out.append("## Launches\n")
-            out.append("| Side | Variant | Run | Suites | Exit | Time | Result |")
-            out.append("|---|---|---|---|---|---|---|")
+            out.append("| Side | Variant | Run | Suites | Exit | Time | World copy | Generated chunks | Result |")
+            out.append("|---|---|---|---|---|---|---|---|---|")
             for e in s["launches"]:
                 result = "ok" if e["verdict"] == "ok" else "**" + "; ".join(e["problems"]) + "**"
+                copy = "–" if e.get("worldCopySeconds") is None else f"{e['worldCopySeconds']:.1f} s"
+                chunks = "–" if e.get("worldgenChunks") is None else e["worldgenChunks"]
                 out.append(f"| {e['side']} | {e['variant']} | {e['run']} | {', '.join(e['suites'])} | "
-                           f"{'timeout' if e['timedOut'] else e['exitCode']} | {e['durationSeconds']} s | {result} |")
+                           f"{'timeout' if e['timedOut'] else e['exitCode']} | {e['durationSeconds']} s | {copy} | "
+                           f"{chunks} | {result} |")
             matches = [(e, m) for e in s["launches"] for m in e["logMatches"]]
             if matches:
                 out.append("\nLog lines:\n\n```")

@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "Sodium testenv: world setup and the built test scenes",
+    "min_format": 128,
+    "max_format": 128
+  }
+}
