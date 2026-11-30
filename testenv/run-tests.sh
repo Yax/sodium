@@ -119,7 +119,7 @@ def dump(name, data):
 
 resolved = {"auto": "VK_MULTIDRAW" if api == "vulkan" else "OPENGL"}.get(draw, draw.upper())
 dump("environment.json", {"graphicsBackend": api, "drawBackend": resolved, "driver": "fake", "device": "fake",
-                          "windowWidth": 64, "windowHeight": 36, "renderDistance": 8, "minecraftVersion": "26.3",
+                          "windowWidth": 64, "windowHeight": 36, "renderDistance": 8, "minecraftVersion": "26.4-pre-2",
                           "javaVersion": "25", "suites": suites})
 if "regression" in suites:
     os.makedirs(os.path.join(out, "screenshots"), exist_ok=True)

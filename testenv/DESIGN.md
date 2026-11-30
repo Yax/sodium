@@ -89,12 +89,12 @@ the renderer is created.
 
 Tests do **not** use the framework's "consistent settings" world (it is superflat). Each suite creates its own normal
 world with: seed `sodium-testenv`, default world preset, structures on, no bonus chest, creative mode, cheats on,
-difficulty peaceful. Game rules set at world creation (26.3 names): `advance_time false`, `advance_weather false`,
-`spawn_mobs false`, `spawn_patrols false`, `spawn_wandering_traders false`, `random_tick_speed 0`,
-`fire_spread_radius_around_player 0`, `mob_drops false`, `respawn_radius 0`. Then once per world: `/time set 6000`,
-`/weather clear`, `/gamemode spectator @a`, HUD hidden (`gui.hud.toggle()`; 26.3 has no `options.hideGui`), fixed FOV
-70. Changing the render distance is followed by `options.broadcastOptions()`, otherwise the server keeps sending chunks
-for the old distance. Every command must succeed, or the test fails.
+difficulty peaceful. Game rules set at world creation (names as in 26.3 and 26.4-pre-2): `advance_time false`,
+`advance_weather false`, `spawn_mobs false`, `spawn_patrols false`, `spawn_wandering_traders false`,
+`random_tick_speed 0`, `fire_spread_radius_around_player 0`, `mob_drops false`, `respawn_radius 0`. Then once per world:
+`/time set 6000`, `/weather clear`, `/gamemode spectator @a`, HUD hidden (`gui.hud.toggle()`; 26.3 and 26.4-pre-2
+have no `options.hideGui`), fixed FOV 70. Changing the render distance is followed by `options.broadcastOptions()`,
+otherwise the server keeps sending chunks for the old distance. Every command must succeed, or the test fails.
 
 "Terrain ready" means: for 10 consecutive ticks, every chunk the server sends for the current render distance (the
 circle of `ChunkTrackingView.isInViewDistance`) is loaded on the client, the client's light update queue is empty and
@@ -137,7 +137,7 @@ All files go to `sodium.testenv.outputDir`. JSON is UTF-8, written atomically (w
   "device": "GeForce GT 730 (NVK GK208B) (NVIDIA)",
   "windowWidth": 854, "windowHeight": 480,
   "renderDistance": 8,
-  "minecraftVersion": "26.3",
+  "minecraftVersion": "26.4 Pre-Release 2",
   "javaVersion": "25.0.5.1",
   "suites": ["regression", "benchmark"],
   "only": [],
