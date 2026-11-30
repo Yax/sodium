@@ -22,6 +22,15 @@ public final class WorldLayout {
     /** Length of the pre-generated fly corridor: one endurance loop (150 s at 20 blocks/s). */
     public static final int FLY_LENGTH = 3000;
 
+    // Above the canopy of a jungle, looking down over the trees.
+    public static final Pose JUNGLE = new Pose(1328.5, 130, 304.5, 0, 25);
+
+    // Low over a deep ocean, looking at the horizon.
+    public static final Pose OCEAN = new Pose(-1600.5, 80, 700.5, 0, 10);
+
+    // Over the border between badlands (north-east) and savanna (south-west), looking east along it.
+    public static final Pose BIOME_BORDER = new Pose(1824.5, 120, 768.5, 270, 25);
+
     // The built scenes (world-datapack build function) float at y = 100 north of spawn, each seen from its north side
     // looking south. These are the x coordinates of their origins.
     public static final int BUILD_Y = 100;

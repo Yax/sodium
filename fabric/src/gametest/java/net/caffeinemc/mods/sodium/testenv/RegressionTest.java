@@ -33,7 +33,10 @@ public class RegressionTest implements FabricClientGameTest {
             new Scene("fluids", Level.OVERWORLD,
                     new Pose(WorldLayout.FLUIDS_X + 7.5, BUILD_Y + 9, BUILD_Z - 6, 0, 40), Scene.NONE),
             new Scene("render_distance_change", Level.OVERWORLD, PLAINS, RegressionTest::changeRenderDistance),
-            new Scene("nether", Level.NETHER, WorldLayout.NETHER, Scene.NONE));
+            new Scene("nether", Level.NETHER, WorldLayout.NETHER, Scene.NONE),
+            new Scene("jungle", Level.OVERWORLD, WorldLayout.JUNGLE, Scene.NONE),
+            new Scene("ocean", Level.OVERWORLD, WorldLayout.OCEAN, Scene.NONE),
+            new Scene("biome_border", Level.OVERWORLD, WorldLayout.BIOME_BORDER, Scene.NONE));
 
     public static final List<String> SCENE_NAMES = SCENES.stream().map(Scene::name).toList();
 

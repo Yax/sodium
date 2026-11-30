@@ -35,9 +35,17 @@ public class BenchmarkTest implements FabricClientGameTest {
             new Scenario("rotate", STATIC_POSE, RENDER_DISTANCE, SMALL_WINDOW, true,
                     seconds -> CameraPath.rotate(STATIC_POSE, seconds)),
             new Scenario("fly", FLY_START, RENDER_DISTANCE, SMALL_WINDOW, true,
-                    seconds -> CameraPath.fly(FLY_START, FLY_SPEED, 0)));
-    // GPU-heavy scenarios (render distance 24-32, LARGE_WINDOW, runByDefault false until they are cheap) are planned;
-    // the world already has their places (the "reserved" places in testenv/world.manifest), see testenv/DESIGN.md.
+                    seconds -> CameraPath.fly(FLY_START, FLY_SPEED, 0)),
+            // GPU-heavy scenarios: large window, high render distance. Opt-in (--only), because each costs a long
+            // terrain load on this GPU.
+            new Scenario("static_rd32", STATIC_POSE, 32, LARGE_WINDOW, false,
+                    seconds -> CameraPath.fixed(STATIC_POSE)),
+            new Scenario("fly_rd24", FLY_START, 24, LARGE_WINDOW, false,
+                    seconds -> CameraPath.fly(FLY_START, FLY_SPEED, 0)),
+            new Scenario("jungle_rd16", WorldLayout.JUNGLE, 16, LARGE_WINDOW, false,
+                    seconds -> CameraPath.rotate(WorldLayout.JUNGLE, seconds)),
+            new Scenario("ocean_rd16", WorldLayout.OCEAN, 16, LARGE_WINDOW, false,
+                    seconds -> CameraPath.fixed(WorldLayout.OCEAN)));
 
     public static final List<String> SCENARIO_NAMES = SCENARIOS.stream().map(Scenario::name).toList();
 

@@ -26,11 +26,13 @@ SAVE_NAME="testenv-world"   # TestWorld.SAVE_NAME
 # Names accepted by --only. Keep in sync with RegressionTest.SCENES and BenchmarkTest.SCENARIOS (the test mod also
 # rejects unknown names). Opt-in scenarios only run when named.
 REGRESSION_SCENES=(overworld_plains overworld_mountains water_and_glass block_entities fluids render_distance_change
-                   nether)
+                   nether jungle ocean biome_border)
 BENCHMARK_SCENARIOS=(static rotate fly)
-BENCHMARK_OPT_IN=()
+BENCHMARK_OPT_IN=(static_rd32 fly_rd24 jungle_rd16 ocean_rd16)
 MAX_WINDOW_WIDTH=2560    # the X screen (testenv/x.sh); the window must fit on it
-MAX_WINDOW_HEIGHT=1440
+# Not the full 1440: a window that covers the whole screen hangs the GPU (nouveau: INVALID_STATE in the display
+# channel, the game blocks in vkAcquireNextImageKHR), probably because the X server page-flips it instead of copying.
+MAX_WINDOW_HEIGHT=1400
 
 usage() {
     cat <<EOF

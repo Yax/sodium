@@ -78,6 +78,7 @@ testenv/run-tests.sh --update-references          # accept the current screensho
 testenv/run-tests.sh --only fluids                # one regression scene
 testenv/run-tests.sh --only static --benchmark-seconds 10   # one benchmark scenario, one launch: about 1 minute
 testenv/run-tests.sh --only static --window 1920x1080       # benchmark at a larger window (render size)
+testenv/run-tests.sh --only static_rd32,fly_rd24 --window 2560x1400   # GPU-heavy scenarios (opt-in)
 testenv/report.py testenv/results/<dir>           # re-judge an existing results directory
 ```
 
@@ -114,7 +115,7 @@ Each launch's files (game output, `gradle.log`, `latest.log`, crash reports) are
   editing while a run is in progress; the edits are not part of that run.
 - `--only` takes scene names, scenario names, `endurance`, `regression` or `benchmark` (`--help` lists them). Only
   what ran is judged; repeats default to 1.
-- `--window WxH` sets the render size of the benchmarks and endurance (at most 2560×1440). Regression screenshots
+- `--window WxH` sets the render size of the benchmarks and endurance (at most 2560×1400; the full 2560×1440 hangs the GPU). Regression screenshots
   always use 854×480, so the references stay valid.
 
 Rules, file formats and thresholds: [DESIGN.md](DESIGN.md).

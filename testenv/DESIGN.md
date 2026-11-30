@@ -215,6 +215,9 @@ in `RegressionTest.java`):
 | `fluids` | Flowing water and lava |
 | `render_distance_change` | Same view after switching render distance 8 → 12 → 8 |
 | `nether` | Nether terrain and lighting |
+| `jungle` | Dense leaves and vines seen from above the canopy |
+| `ocean` | A large water surface up to the fog |
+| `biome_border` | Badlands next to water and savanna: biome colour changes |
 
 ### `benchmark.json`
 
@@ -315,7 +318,7 @@ testenv/run-tests.sh [--quick | --full] [--only NAME[,NAME...]] [--window WxH] [
   (`REGRESSION_SCENES`, `BENCHMARK_SCENARIOS`, kept in sync with the test mod, which also rejects unknown names). The
   suites of run-1 follow from the names (replacing the mode's suites); repeats default to 1 unless `--repeats` is
   given; without a benchmark selected there is only one launch. `--only endurance` in quick mode uses 30 minutes.
-- `--window WxH`: passed as `sodium.testenv.window`; at most 2560×1440, at least 320×240.
+- `--window WxH`: passed as `sodium.testenv.window`; at most 2560×1400, at least 320×240.
 - `--benchmark-seconds N`: overrides the mode's benchmark length.
 - `--baseline <ref>`: builds `<ref>` in a git worktree at `testenv/.work/baseline/` with the same flags and runs it
   alternately with the working tree (B, A, B, A, …) for the benchmark repeats. Regression and endurance run once per
@@ -465,4 +468,26 @@ Findings:
 
 ### GPU-heavy scenarios
 
-`static_rd32`, `fly_rd24`, a dense forest or jungle view and an ocean view, all at 1920x1080 (`--window`).
+Opt-in benchmark scenarios (`--only <name>`; they never run by default, because loading render distance 32 alone
+takes about 80 s on this GPU). Default window 1920×1080; `--window 2560x1400` is the largest that works (a window
+of the full 2560×1440 hangs the GPU, see `MAX_WINDOW_HEIGHT` in `run-tests.sh`).
+
+| Scenario | Camera | Render distance |
+|---|---|---|
+| `static_rd32` | The `static` view | 32 |
+| `fly_rd24` | The `fly` path | 24 |
+| `jungle_rd16` | One full turn above the jungle canopy | 16 |
+| `ocean_rd16` | Fixed view over the deep ocean | 16 |
+
+First numbers (2026-11-30, Vulkan, `VK_MULTIDRAW`, 20 s each, one run, so no spread yet), mean frame time / FPS /
+median GPU time:
+
+| Scenario | 1920×1080 | 2560×1400 |
+|---|---|---|
+| `static_rd32` | 161.5 ms / 6.2 / 157.5 ms | 184.4 ms / 5.4 / 178.5 ms |
+| `fly_rd24` | 38.4 ms / 26.1 / 34.3 ms | 55.1 ms / 18.2 / 51.7 ms |
+| `jungle_rd16` | 40.6 ms / 24.6 / 37.3 ms | 68.3 ms / 14.6 / 62.7 ms |
+| `ocean_rd16` | 33.3 ms / 30.0 / 29.8 ms | 32.6 ms / 30.7 / 26.8 ms |
+
+All are GPU-bound (CPU 3–8 ms per frame). `ocean_rd16` does not get slower with the larger window; why is not
+known.
