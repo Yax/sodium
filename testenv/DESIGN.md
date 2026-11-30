@@ -218,6 +218,17 @@ in `RegressionTest.java`):
 | `jungle` | Dense leaves and vines seen from above the canopy |
 | `ocean` | A large water surface up to the fog |
 | `biome_border` | Badlands next to water and savanna: biome colour changes |
+| `fog_classic` | The `overworld_plains` view with the video option "improved fog" off (default on) |
+| `water_and_glass_oit`, `fluids_oit` | Those views with "improved transparency" on (default off) |
+
+Every scene starts from the default video options (improved fog on, improved transparency off). The three option
+scenes run Sodium's other shader variants, so a crash or a broken picture in them is caught. Their pictures are
+almost the same as the default ones on this world (`fog_classic`: no pixel differs by more than 1 at noon under a
+clear sky; the two transparency scenes: under 0.01% of pixels), so they do not prove that the option changes the
+picture.
+
+Not covered: the nausea effect (its wobble is animated, so the picture does not repeat) and a comparison with the
+vanilla renderer (the test mod needs Sodium).
 
 ### `benchmark.json`
 
@@ -243,7 +254,8 @@ in `RegressionTest.java`):
       "fps": {"mean": 61.3},
       "chunkBuilds": {"completed": 0},
       "visibleSections": {"mean": 1520},
-      "heapUsedMb": {"start": 812, "end": 830, "max": 905}
+      "heapUsedMb": {"start": 812, "end": 830, "max": 905},
+      "mesherCpuMs": 0
     }
   ]
 }
@@ -262,7 +274,7 @@ measured only after terrain is ready, render distance 12, window 854×480 unless
 Frame time is the wall-clock time between successive frame starts on the render thread, recorded with
 `System.nanoTime()` for every frame in the measurement window. Camera movement is driven by time, not by frame count,
 so every run follows the same path: the camera is placed at the start of every frame from the time since the first
-frame of the window. `chunkBuilds.completed` counts mesh builds (not sort-only results) handed back to the render thread
+frame of the window. `mesherCpuMs` is the CPU time Sodium's chunk meshing threads used during the window. `chunkBuilds.completed` counts mesh builds (not sort-only results) handed back to the render thread
 in the window; `visibleSections.mean` averages Sodium's `getVisibleChunkCount()` over every 16th frame. `static` and
 `rotate` use the `overworld_mountains` view; `fly` goes due east from above spawn at y = 160. The game ticks normally
 during the window; frames that run a tick also wait for the integrated server's tick (framework behaviour).

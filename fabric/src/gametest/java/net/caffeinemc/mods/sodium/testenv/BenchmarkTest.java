@@ -5,6 +5,9 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.world.level.Level;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -98,7 +101,9 @@ public class BenchmarkTest implements FabricClientGameTest {
 
         TestEnv.LOGGER.info("Benchmark {}: recording {} s at {}, render distance {}", name, seconds, window,
                 scenario.renderDistance());
+        long mesherCpuStart = mesherCpuNanos();
         FrameRecorder recorder = record(context, seconds, scenario.path().apply(seconds));
+        long mesherCpuNanos = mesherCpuNanos() - mesherCpuStart;
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("name", name);
@@ -110,8 +115,23 @@ public class BenchmarkTest implements FabricClientGameTest {
         result.put("realWindow", real.toString());
         result.put("ticksToTerrainReady", ticksToTerrainReady);
         recorder.addResults(result);
+        result.put("mesherCpuMs", mesherCpuNanos / 1_000_000);
         TestEnv.LOGGER.info("Benchmark {}: {}", name, result);
         return result;
+    }
+
+    /** CPU time used so far by Sodium's chunk meshing threads ("Chunk Render Task Executor #n"). */
+    private static long mesherCpuNanos() {
+        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+        long total = 0;
+
+        for (ThreadInfo info : threads.getThreadInfo(threads.getAllThreadIds())) {
+            if (info != null && info.getThreadName().startsWith("Chunk Render Task Executor")) {
+                total += Math.max(0, threads.getThreadCpuTime(info.getThreadId()));
+            }
+        }
+
+        return total;
     }
 
     /**

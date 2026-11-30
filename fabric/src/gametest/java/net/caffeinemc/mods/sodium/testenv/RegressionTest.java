@@ -36,7 +36,15 @@ public class RegressionTest implements FabricClientGameTest {
             new Scene("nether", Level.NETHER, WorldLayout.NETHER, Scene.NONE),
             new Scene("jungle", Level.OVERWORLD, WorldLayout.JUNGLE, Scene.NONE),
             new Scene("ocean", Level.OVERWORLD, WorldLayout.OCEAN, Scene.NONE),
-            new Scene("biome_border", Level.OVERWORLD, WorldLayout.BIOME_BORDER, Scene.NONE));
+            new Scene("biome_border", Level.OVERWORLD, WorldLayout.BIOME_BORDER, Scene.NONE),
+            // The same views with the non-default value of a video option that changes how Sodium draws.
+            new Scene("fog_classic", Level.OVERWORLD, PLAINS, RegressionTest::classicFog),
+            new Scene("water_and_glass_oit", Level.OVERWORLD,
+                    new Pose(WorldLayout.WATER_AND_GLASS_X + 5.5, BUILD_Y + 8, BUILD_Z - 8, 0, 30),
+                    RegressionTest::improvedTransparency),
+            new Scene("fluids_oit", Level.OVERWORLD,
+                    new Pose(WorldLayout.FLUIDS_X + 7.5, BUILD_Y + 9, BUILD_Z - 6, 0, 40),
+                    RegressionTest::improvedTransparency));
 
     public static final List<String> SCENE_NAMES = SCENES.stream().map(Scene::name).toList();
 
@@ -78,6 +86,7 @@ public class RegressionTest implements FabricClientGameTest {
                                          Path screenshotDir) {
         TestEnv.LOGGER.info("Regression scene {}", scene.name());
         world.setRenderDistance(TestEnv.RENDER_DISTANCE);
+        world.setGraphics(true, false);
         world.teleport(scene.dimension(), scene.pose());
 
         TerrainWait wait = new TerrainWait(world);
@@ -104,6 +113,16 @@ public class RegressionTest implements FabricClientGameTest {
         result.put("visibleSections", world.visibleSections());
         result.put("status", wait.timedOut ? "timeout" : "ok");
         return result;
+    }
+
+    private static void classicFog(TestWorld world, TerrainWait wait) {
+        world.setGraphics(false, false);
+        wait.run();
+    }
+
+    private static void improvedTransparency(TestWorld world, TerrainWait wait) {
+        world.setGraphics(true, true);
+        wait.run();
     }
 
     /** Same view as overworld_plains, after switching the render distance 8 -> 12 -> 8. */

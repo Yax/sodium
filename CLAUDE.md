@@ -65,8 +65,9 @@ scripts in `testenv/` (details in `testenv/README.md`):
 scenes with reference screenshots, benchmarks and an endurance run. `testenv/run-tests.sh` builds it, runs it on the
 GPU and writes a report; `testenv/README.md` and `testenv/DESIGN.md` describe it. Test builds pass `-Psodium.noFrapi`.
 
-The older game test in `net.caffeinemc.mods.sodium.test` (and `tools/gametest-compare/`) is still in the tree but has
-no entrypoint any more; its unique checks are to be moved into testenv scenes. Notes from it that still apply:
+Tests run only on the fixed pre-generated world (`testenv/make-world.sh`, `testenv/world.manifest`); never add a test
+that generates terrain. The older game test (`net.caffeinemc.mods.sodium.test`, `tools/gametest-compare/`) was removed
+after its checks moved into testenv scenes; `WSL-TESTING.md` still describes it as it was. Notes that still apply:
 
 - A render distance set from the test must be followed by `options.broadcastOptions()`, or the server keeps sending
   chunks for the old distance.

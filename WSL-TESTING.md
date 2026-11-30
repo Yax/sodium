@@ -1,5 +1,8 @@
 # Running the 26.4-pre-2 client in WSL for automated testing
 
+> The game test described here (`sodium-test`, `SodiumClientGameTest`, `tools/gametest-compare/`) was replaced by the
+> `sodium-testenv` harness (`testenv/README.md`). This file is kept as a record of the WSL investigation.
+
 Investigation date: 2026-11-29. Machine: WSL2, Ubuntu 24.04.5, kernel 6.18.58.1-microsoft-standard-WSL2.
 
 Labels used below:

@@ -121,6 +121,14 @@ public final class TestWorld implements AutoCloseable {
         this.context.waitTicks(ticks);
     }
 
+    /** Sets the "improved fog" and "improved transparency" video options (game defaults: on, off). */
+    public void setGraphics(boolean improvedFog, boolean improvedTransparency) {
+        this.context.runOnClient(client -> {
+            client.options.improvedFog().set(improvedFog);
+            client.options.improvedTransparency().set(improvedTransparency);
+        });
+    }
+
     public void setRenderDistance(int chunks) {
         this.context.runOnClient(client -> {
             client.options.renderDistance().set(chunks);

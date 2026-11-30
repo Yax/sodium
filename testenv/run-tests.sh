@@ -26,7 +26,7 @@ SAVE_NAME="testenv-world"   # TestWorld.SAVE_NAME
 # Names accepted by --only. Keep in sync with RegressionTest.SCENES and BenchmarkTest.SCENARIOS (the test mod also
 # rejects unknown names). Opt-in scenarios only run when named.
 REGRESSION_SCENES=(overworld_plains overworld_mountains water_and_glass block_entities fluids render_distance_change
-                   nether jungle ocean biome_border)
+                   nether jungle ocean biome_border fog_classic water_and_glass_oit fluids_oit)
 BENCHMARK_SCENARIOS=(static rotate fly)
 BENCHMARK_OPT_IN=(static_rd32 fly_rd24 jungle_rd16 ocean_rd16)
 MAX_WINDOW_WIDTH=2560    # the X screen (testenv/x.sh); the window must fit on it
