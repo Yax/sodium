@@ -94,6 +94,8 @@ public class RegressionTest implements FabricClientGameTest {
             // other directions showed basalt and glowstone that generate differently from run to run.)
             new Scene("nether", Level.NETHER, new Pose(64.5, 45, 32.5, 90, 5), Scene.NONE));
 
+    public static final List<String> SCENE_NAMES = SCENES.stream().map(Scene::name).toList();
+
     @Override
     public void runTest(ClientGameTestContext context) {
         if (!TestEnv.isSuiteEnabled("regression")) {
@@ -103,11 +105,25 @@ public class RegressionTest implements FabricClientGameTest {
         TestEnv.writeEnvironmentOnce(context);
         Path screenshotDir = TestEnv.outputDir().resolve("screenshots");
         List<Map<String, Object>> results = new ArrayList<>();
+        List<Scene> scenes = SCENES.stream().filter(scene -> TestEnv.isSelected("regression", scene.name())).toList();
+        TestEnv.WindowSize window = TestEnv.REGRESSION_WINDOW;
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("windowWidth", window.width());
+        output.put("windowHeight", window.height());
+        output.put("scenes", results);
+
+        if (scenes.isEmpty()) {
+            TestEnv.writeJson("regression.json", output);
+            TestEnv.freezeAnimations = false;
+            return;
+        }
 
         try (TestWorld world = TestWorld.create(context)) {
-            for (Scene scene : SCENES) {
+            TestEnv.resizeWindow(context, window);
+
+            for (Scene scene : scenes) {
                 results.add(this.runScene(context, world, scene, screenshotDir));
-                TestEnv.writeJson("regression.json", Map.of("scenes", results));
+                TestEnv.writeJson("regression.json", output);
             }
         } finally {
             TestEnv.freezeAnimations = false;
@@ -133,6 +149,7 @@ public class RegressionTest implements FabricClientGameTest {
         wait.run();
 
         context.takeScreenshot(TestScreenshotOptions.of(scene.name())
+                .withSize(TestEnv.REGRESSION_WINDOW.width(), TestEnv.REGRESSION_WINDOW.height())
                 .disableCounterPrefix()
                 .withDestinationDir(screenshotDir));
 

@@ -75,6 +75,9 @@ testenv/run-tests.sh --baseline dev               # also run 'dev' (alternating)
 testenv/run-tests.sh --full --baseline HEAD~1     # + 30 min endurance, 60 s benchmarks, 5 runs
 testenv/run-tests.sh --api vulkan,opengl --draw-backend auto,vk_indirect
 testenv/run-tests.sh --update-references          # accept the current screenshots as references
+testenv/run-tests.sh --only fluids                # one regression scene: about 40 s in total
+testenv/run-tests.sh --only static --benchmark-seconds 10   # one benchmark scenario, one launch: about 1 minute
+testenv/run-tests.sh --only static --window 1920x1080       # benchmark at a larger window (render size)
 testenv/report.py testenv/results/<dir>           # re-judge an existing results directory
 ```
 
@@ -89,13 +92,20 @@ Each launch's files (game output, `gradle.log`, `latest.log`, crash reports) are
   than both the baseline's own run-to-run spread and 3% (median) or 5% (p99).
 - The baseline is built in `testenv/.work/baseline/` (kept between runs). If it has no test mod, the current one is
   copied in; `summary.md` says so.
+- The working tree is copied to `testenv/.work/current/` at the start and built and launched from there, so you can keep
+  editing while a run is in progress; the edits are not part of that run.
+- `--only` takes scene names, scenario names, `endurance`, `regression` or `benchmark` (`--help` lists them). Only
+  what ran is judged; repeats default to 1.
+- `--window WxH` sets the render size of the benchmarks and endurance (at most 2560×1440). Regression screenshots
+  always use 854×480, so the references stay valid.
 
 Rules, file formats and thresholds: [DESIGN.md](DESIGN.md).
 
 ## Things to know
 
-- **The game window is small and centered.** With no window manager, the client opens its default 854×480 window in
-  the middle of the screen. Windows cannot be moved afterwards: `xdotool` and `python3-xlib` are not installed.
+- **The game window is centered.** With no window manager, the client opens its default 854×480 window in the middle
+  of the screen; the test mod resizes it (see `--window`). Windows cannot be moved: `xdotool` and `python3-xlib` are
+  not installed.
 - **No rotation.** Rotating with `xrandr --rotate` makes Xorg's `modesetting` driver copy every frame into a rotated
   buffer, which costs GPU time on this slow card and makes benchmark numbers less comparable. If you want it
   temporarily for watching: `eval "$(testenv/x.sh env)"; xrandr --output HDMI-1 --rotate right` (`normal` to undo).

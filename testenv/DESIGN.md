@@ -58,6 +58,24 @@ chunk fade-in 0, render distance 5, music off. Tests set anything else they need
 | `sodium.testenv.benchmarkSeconds` | integer | `30` | Length of each benchmark camera path. |
 | `sodium.testenv.enduranceMinutes` | integer | `30` | Length of the endurance loop. |
 | `sodium.testenv.drawBackend` | `auto`, `vk_multidraw`, `vk_indirect`, `opengl` | `auto` | Forwarded to Sodium as `sodium.debug.drawBackend` (see below). |
+| `sodium.testenv.only` | comma list of scene names, scenario names, `endurance`, `regression`, `benchmark` | empty = all | Runs only these scenes/scenarios (a suite name selects the whole suite). Unknown names fail the launch. A suite that is enabled but has nothing selected writes its JSON with an empty list and creates no world. |
+| `sodium.testenv.window` | `WxH` | empty | Window (render) size for every benchmark scenario and endurance. Empty: each scenario's own size (all 854×480 today). |
+
+### Window size
+
+The client gametest framework fakes the window size (its `WindowMixin`): the game renders into a main render target of
+the *fake* size (default 854×480 from the launch arguments) and the framework blits it to the real window, scaled if
+the sizes differ. `TestEnv.resizeWindow` sets both: the fake size (`WindowHooks.fabric_resize`, like
+`TestInput.resizeWindow`, which also resizes the real X window), the main render target in the same frame, and then
+waits until the swapchain has the real window's size. Because the framework cancels the window's framebuffer resize
+events, Minecraft would never reconfigure its swapchain, and the blit would overrun the old, smaller swapchain images
+(on nouveau this kills the GPU channel: `VK_ERROR_DEVICE_LOST`, kernel `RT_WIDTH_OVERRUN`); the test mod's
+`MinecraftMixin` therefore requests a swapchain reconfiguration whenever its size differs from the real framebuffer.
+
+Regression scenes always run at 854×480 (`TestEnv.REGRESSION_WINDOW`) and their screenshots are taken with that size,
+so `--window` never invalidates the references. Each benchmark scenario has a default size (`BenchmarkTest.SMALL_WINDOW`
+854×480 for static/rotate/fly, unchanged so that results stay comparable; `LARGE_WINDOW` 1920×1080 is meant for the
+GPU-heavy scenarios). The window must fit on the 2560×1440 X screen (no window manager, so it cannot be larger).
 
 ### Sodium switch for the draw path
 
@@ -121,14 +139,21 @@ All files go to `sodium.testenv.outputDir`. JSON is UTF-8, written atomically (w
   "renderDistance": 8,
   "minecraftVersion": "26.3",
   "javaVersion": "25.0.5.1",
-  "suites": ["regression", "benchmark"]
+  "suites": ["regression", "benchmark"],
+  "only": [],
+  "regressionWindow": "854x480",
+  "benchmarkWindow": "default"
 }
 ```
+
+`windowWidth`/`windowHeight` are the window at the start of the first test; `benchmarkWindow` is
+`sodium.testenv.window` or `default`.
 
 ### `regression.json` + `screenshots/<scene>.png`
 
 ```json
 {
+  "windowWidth": 854, "windowHeight": 480,
   "scenes": [
     {"name": "overworld_plains", "screenshot": "screenshots/overworld_plains.png",
      "ticksToTerrainReady": 87, "visibleSections": 412, "status": "ok"}
@@ -162,6 +187,10 @@ in `RegressionTest.java`):
     {
       "name": "static",
       "durationSeconds": 30,
+      "renderDistance": 12,
+      "windowWidth": 854, "windowHeight": 480,
+      "realWindow": "854x480",
+      "ticksToTerrainReady": 120,
       "frames": 1834,
       "frameTimeMs": {"mean": 16.3, "median": 15.9, "p95": 19.2, "p99": 24.1, "p999": 40.0, "max": 55.2},
       "fps": {"mean": 61.3},
@@ -173,7 +202,9 @@ in `RegressionTest.java`):
 }
 ```
 
-Scenarios, each measured only after terrain is ready, render distance 12:
+`windowWidth`/`windowHeight` is the render size, `realWindow` the size of the window on screen (smaller only if the
+window could not grow). `ticksToTerrainReady` is the first terrain wait of the scenario (-1: timed out). Scenarios, each
+measured only after terrain is ready, render distance 12, window 854×480 unless `--window` is given:
 
 | Scenario | Camera |
 |---|---|
@@ -209,13 +240,20 @@ sample at `minutes * 60`. `frameTimeMs` is empty and `completed` false if the ru
 ## Runner (`testenv/run-tests.sh`)
 
 ```
-testenv/run-tests.sh [--quick | --full] [--api vulkan[,opengl]] [--draw-backend auto[,vk_indirect]]
-                     [--baseline <git-ref>] [--repeats N] [--keep-x] [--update-references]
+testenv/run-tests.sh [--quick | --full] [--only NAME[,NAME...]] [--window WxH] [--api vulkan[,opengl]]
+                     [--draw-backend auto[,vk_indirect]] [--baseline <git-ref>] [--repeats N]
+                     [--benchmark-seconds N] [--keep-x] [--update-references]
 ```
 
 - `--quick` (default): suites `regression,benchmark`, `benchmarkSeconds=20`, repeats 3.
 - `--full`: suites `regression,benchmark,endurance`, `benchmarkSeconds=60`, `enduranceMinutes=30`, repeats 5.
 - Default `--api vulkan`, default `--draw-backend auto`.
+- `--only <names>`: passed as `sodium.testenv.only`. Names are checked against the runner's lists
+  (`REGRESSION_SCENES`, `BENCHMARK_SCENARIOS`, kept in sync with the test mod, which also rejects unknown names). The
+  suites of run-1 follow from the names (replacing the mode's suites); repeats default to 1 unless `--repeats` is
+  given; without a benchmark selected there is only one launch. `--only endurance` in quick mode uses 30 minutes.
+- `--window WxH`: passed as `sodium.testenv.window`; at most 2560×1440, at least 320×240.
+- `--benchmark-seconds N`: overrides the mode's benchmark length.
 - `--baseline <ref>`: builds `<ref>` in a git worktree at `testenv/.work/baseline/` with the same flags and runs it
   alternately with the working tree (B, A, B, A, …) for the benchmark repeats. Regression and endurance run once per
   variant.
@@ -230,6 +268,12 @@ testenv/run-tests.sh [--quick | --full] [--api vulkan[,opengl]] [--draw-backend 
   `auto`/`opengl`. Other pairs are skipped with a message.
 - Launches per variant and side: `run-1` runs all of the mode's suites (`regression,benchmark[,endurance]`),
   `run-2` … `run-N` run `benchmark` only. Order: for each variant, for n = 1…N: baseline run-n, then current run-n.
+- **Build once per run.** The working tree is copied into a git worktree at `testenv/.work/current/` (checked out at
+  HEAD, reset and cleaned, then every tracked and untracked non-ignored file of the working tree is copied over with
+  `rsync`, and files deleted in the working tree are deleted). That copy is built and launched, so edits made while a
+  run is in progress never reach its later launches (each launch's Gradle call finds everything up to date). Gradle's
+  build cache makes the copy's builds as fast as the working tree's (1–4 s when nothing changed). Fake mode uses the
+  working tree directly.
 - Before launching, each tree is compiled with `./gradlew :fabric:classes :fabric:gametestClasses -Psodium.noFrapi`
   (log in `<side>/build.log`). A build failure ends the run with exit code 2 and no report.
 - Refuses to start (exit 2) if another `run-tests.sh` holds the lock `$XDG_RUNTIME_DIR/sodium-testenv.lock` or a
@@ -262,9 +306,10 @@ testenv/results/<YYYYmmdd-HHMMSS>-<shortsha>/
   diffs/<api>-<draw>/<scene>.png
 ```
 
-`run.json`: `arguments`, `mode`, `suites` (of run-1), `benchmarkSeconds`, `enduranceMinutes`, `repeats`, `apis`,
-`drawBackends`, `variants` (list of `<api>-<draw>`), `updateReferences`, `keepX`, `fake`,
-`current: {path, sha, branch, dirty}`, `baseline: null | {ref, sha, worktree, patchedFromCurrent: [paths]}`,
+`run.json`: `arguments`, `mode`, `suites` (of run-1), `benchmarkSeconds`, `enduranceMinutes`, `repeats`, `only`
+(list, empty = all), `window` (`WxH` or null), `apis`, `drawBackends`, `variants` (list of `<api>-<draw>`),
+`updateReferences`, `keepX`, `fake`, `current: {path, sha, branch, dirty, builtFrom}` (`builtFrom`: the snapshot
+worktree), `baseline: null | {ref, sha, worktree, patchedFromCurrent: [paths]}`,
 `startTime`, `endTime`, `status` (`running`, `finished`, `interrupted`, `aborted`, `build-failed`).
 
 `launch.json` (one per run directory):
@@ -299,6 +344,10 @@ Python 3 standard library plus Pillow (installed). Never runs the game.
   Without a baseline the report lists the current numbers and their spread, without a verdict.
 - **Endurance** (fail, current tree only; baseline is informational): not `completed`, fewer than 2 heap samples, or
   heap at the end (last sample) more than 25% above heap after the first minute (second sample).
+- **Only what ran is judged.** Scenes and scenarios come from the output files, so with `--only` the scenes and
+  scenarios that were not selected are simply absent (a reference without a screenshot is not an error). `summary.md`
+  names the selection (`Only: ...`) and the benchmark window; the performance tables have a `Setup` column (window and
+  render distance of the current side's runs).
 - Writes `summary.md` (human-readable tables, verdict on top) and `summary.json` (same data, machine-readable).
 - Exit code: 0 all passed, 1 a regression or failure, 2 the harness itself failed (missing files, bad arguments).
   Harness files are `run.json`, every `run-N/launch.json`, and a directory for each side and listed variant; missing
@@ -306,8 +355,56 @@ Python 3 standard library plus Pillow (installed). Never runs the game.
 - Standalone: `testenv/report.py <results-dir> [--update-references] [--references DIR]`.
 
 `summary.json` top level: `verdict` (`pass`, `fail`, `error`), `exitCode`, `error`, `generated`, `resultsDir`, `run`
-(subset of `run.json`), `thresholds`, `failures` (`[{category, message}]`, category `stability`, `screenshot`,
+(subset of `run.json`, including `only` and `window`), `thresholds`, `failures` (`[{category, message}]`, category `stability`, `screenshot`,
 `performance`, `endurance` or `environment`), `warnings` (strings), `launches`, `screenshots` (verdict `pass`, `fail`,
-`new`, `updated`, `missing`, `size-mismatch`, `timeout`), `referencesUpdated`, `performance` (verdict `regression`,
+`new`, `updated`, `missing`, `size-mismatch`, `timeout`), `referencesUpdated`, `performance` (`setup` `"WxH, rd N"`; verdict `regression`,
 `improvement`, `within-noise`, `too-few-runs`, `missing-data`, `no-baseline`; per metric `median`/`p99`: `current`,
 `baseline`, `changePercent`, `noisePercent`, `thresholdPercent`, run values), `endurance`, `environment`.
+
+## Planned work (not implemented yet)
+
+### Fixed test world (required before any new scenario)
+
+All tests must run on **one pre-generated world: the same region files on every run**. No test may generate terrain.
+Today's tests still create a new world per launch, which is why `overworld_mountains` and `nether` can differ between
+runs (trees, bastion pieces).
+
+- **Generation** is a separate, explicit step, `testenv/make-world.sh`, never called by `run-tests.sh`. It runs a
+  dedicated server (`:fabric:runServer`, no GPU) with a generator in the test mod: seed `sodium-testenv`, the current
+  game rules, every chunk to full status within radius 34 (render distance 32 + 2) of each scene and benchmark point,
+  the nether scene, and the 3000-block fly corridor. It then builds the command-built structures, lets fluids settle
+  (600 ticks), removes entities, saves and stops.
+- **Storage:** about 25–30k chunks, roughly 150–400 MB, so not in git. The world lives in
+  `testenv/world/<mcVersion>-v<N>/` (git-ignored, with a backup elsewhere). A committed `testenv/world.manifest` holds the
+  seed, Minecraft version, generator version and the SHA-256 of every region file. `run-tests.sh` checks it before each
+  run and refuses to start if the world is missing or different.
+- **Per launch:** the runner copies the master world into the run directory (`saves/testenv-world/`) for both
+  current and baseline. The game never opens the master. Tests open it with
+  `new TestWorldSaveImpl(context, path).open()` (Fabric gametest internals; there is no public API for existing saves).
+- **Guard:** a test-mod mixin counts generated chunks (`fillFromNoise`) and writes `worldgenChunks`. The report fails
+  any launch where it is above 0.
+- **Minecraft version change:** `make-world.sh --upgrade` runs the server with `--forceUpgrade --eraseCache` on a
+  copy and writes a new master and manifest. Keep one master per version, because an older baseline cannot open a
+  newer world.
+- **Afterwards:** regenerate the reference screenshots once from the fixed world, and put `overworld_mountains` back
+  to the default 0.5% limit.
+
+### Frame pacing, CPU and GPU time per frame
+
+At 854x480, frame times stick at 10/20 ms; at 1920x1080 the static view takes 16.9 ms. The working hypothesis is
+that presentation pacing (X11 Present with NVK), not rendering work, sets these steps. To check:
+- list the present modes NVK offers with `vulkaninfo` on `:5`;
+- log the mode the game picks;
+- measure at render distance 2 and at two window sizes;
+- compare with OpenGL.
+
+Planned new `benchmark.json` fields, `cpuTimeMs`, `gpuTimeMs` and `waitMs`:
+- **Wait time** is measured at every point where the render thread blocks: swapchain acquire and present,
+  `VulkanCommandEncoder.awaitSubmitCompletion` / `GlCommandEncoder.awaitSubmit`, the gametest tick synchronisation
+  (`ThreadingImpl.enterPhase`) and the frame limiter.
+- **CPU time** is the frame time minus those waits.
+- **GPU time** comes from the game's own timestamp queries.
+
+### GPU-heavy scenarios (on the fixed world)
+
+`static_rd32`, `fly_rd24`, a dense forest or jungle view and an ocean view, all at 1920x1080 (`--window`).

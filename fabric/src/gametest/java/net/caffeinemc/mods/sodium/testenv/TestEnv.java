@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.device.DeviceInfo;
 import net.caffeinemc.mods.sodium.client.gpu.device.backend.DrawBackend;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.impl.client.gametest.util.WindowHooks;
 import net.minecraft.SharedConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,15 +29,21 @@ import java.util.Map;
 public final class TestEnv {
     public static final Logger LOGGER = LoggerFactory.getLogger("Sodium-TestEnv");
 
-    public static final List<String> SUITES = Arrays.stream(System.getProperty("sodium.testenv.suites", "regression")
-                    .split(","))
-            .map(String::trim)
-            .filter(s -> !s.isEmpty())
-            .toList();
+    public static final List<String> SUITES = list(System.getProperty("sodium.testenv.suites", "regression"));
     public static final int BENCHMARK_SECONDS = Integer.getInteger("sodium.testenv.benchmarkSeconds", 30);
     public static final int ENDURANCE_MINUTES = Integer.getInteger("sodium.testenv.enduranceMinutes", 30);
     public static final String DRAW_BACKEND = System.getProperty("sodium.testenv.drawBackend", "auto")
             .toLowerCase(Locale.ROOT);
+    /**
+     * Names of the scenes, scenarios and suites to run (empty: everything in {@link #SUITES}). A suite name selects
+     * the whole suite.
+     */
+    public static final List<String> ONLY = list(System.getProperty("sodium.testenv.only", ""));
+    /** Window size for benchmarks and endurance ({@code WxH}), or null for each scenario's own default. */
+    public static final WindowSize WINDOW = WindowSize.parse(System.getProperty("sodium.testenv.window", ""));
+
+    /** Window size of the regression scenes. Fixed, so that the reference screenshots stay valid. */
+    public static final WindowSize REGRESSION_WINDOW = new WindowSize(854, 480);
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -68,6 +75,8 @@ public final class TestEnv {
             DeviceInfo device = RenderSystem.getDevice().getDeviceInfo();
             DrawBackend backend = DrawBackend.BACKEND;
 
+            checkOnlyNames();
+
             if (!DRAW_BACKEND.equals("auto") && !backend.name().toLowerCase(Locale.ROOT).equals(DRAW_BACKEND)) {
                 throw new IllegalStateException("Requested draw backend " + DRAW_BACKEND + " but Sodium uses " +
                         backend);
@@ -85,6 +94,9 @@ public final class TestEnv {
             map.put("minecraftVersion", SharedConstants.getCurrentVersion().name());
             map.put("javaVersion", System.getProperty("java.version"));
             map.put("suites", SUITES);
+            map.put("only", ONLY);
+            map.put("regressionWindow", REGRESSION_WINDOW.toString());
+            map.put("benchmarkWindow", WINDOW == null ? "default" : WINDOW.toString());
             return map;
         });
 
@@ -93,6 +105,90 @@ public final class TestEnv {
 
     public static boolean isSuiteEnabled(String suite) {
         return SUITES.contains(suite);
+    }
+
+    /** True if the scene or scenario {@code name} of {@code suite} should run (see {@link #ONLY}). */
+    public static boolean isSelected(String suite, String name) {
+        return ONLY.isEmpty() || ONLY.contains(suite) || ONLY.contains(name);
+    }
+
+    /** True if the suite is enabled and at least one of its scenes/scenarios is selected. */
+    public static boolean isSuiteSelected(String suite, List<String> names) {
+        return isSuiteEnabled(suite) && names.stream().anyMatch(name -> isSelected(suite, name));
+    }
+
+    /** Fails on a name in {@link #ONLY} that no suite knows, so that a typo doesn't silently run nothing. */
+    private static void checkOnlyNames() {
+        for (String name : ONLY) {
+            boolean known = name.equals("regression") || name.equals("benchmark") || name.equals("endurance") ||
+                    RegressionTest.SCENE_NAMES.contains(name) || BenchmarkTest.SCENARIO_NAMES.contains(name);
+
+            if (!known) {
+                throw new IllegalArgumentException("sodium.testenv.only: unknown scene or scenario '" + name +
+                        "' (scenes: " + RegressionTest.SCENE_NAMES + ", scenarios: " + BenchmarkTest.SCENARIO_NAMES +
+                        ", or a suite name)");
+            }
+        }
+    }
+
+    private static List<String> list(String value) {
+        return Arrays.stream(value.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    /**
+     * Sets the size the game renders at (the framework's fake window size) and the size of the real window, then
+     * waits until the main render target has that size.
+     */
+    public static void resizeWindow(ClientGameTestContext context, WindowSize size) {
+        context.runOnClient(client -> {
+            // Like TestInput.resizeWindow, plus resizing the render target in the same frame (the game would only
+            // do it later), so that no frame draws at the new size into the old target.
+            ((WindowHooks) (Object) client.getWindow()).fabric_resize(size.width(), size.height());
+            client.gameRenderer.resize(size.width(), size.height());
+        });
+        // The real window follows asynchronously; MinecraftMixin reconfigures the swapchain when it has.
+        context.waitFor(client -> {
+            WindowHooks hooks = (WindowHooks) (Object) client.getWindow();
+            var target = client.gameRenderer.mainRenderTarget();
+            var surface = client.windowSurface().currentConfiguration();
+            return target.width == size.width() && target.height == size.height() && surface.isPresent() &&
+                    surface.get().width() == hooks.fabric_getRealFramebufferWidth() &&
+                    surface.get().height() == hooks.fabric_getRealFramebufferHeight();
+        }, 20 * 10);
+        context.waitTicks(2);
+    }
+
+    /** The real (on-screen) framebuffer size, which differs from the render size if the window could not grow. */
+    public static WindowSize realWindowSize(ClientGameTestContext context) {
+        return context.computeOnClient(client -> {
+            WindowHooks hooks = (WindowHooks) (Object) client.getWindow();
+            return new WindowSize(hooks.fabric_getRealFramebufferWidth(), hooks.fabric_getRealFramebufferHeight());
+        });
+    }
+
+    public record WindowSize(int width, int height) {
+        /** Parses {@code WxH}; an empty string gives null. */
+        static WindowSize parse(String value) {
+            if (value.isBlank()) {
+                return null;
+            }
+
+            String[] parts = value.trim().toLowerCase(Locale.ROOT).split("x");
+
+            if (parts.length != 2) {
+                throw new IllegalArgumentException("Window size must be WxH, got '" + value + "'");
+            }
+
+            return new WindowSize(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+        }
+
+        @Override
+        public String toString() {
+            return this.width + "x" + this.height;
+        }
     }
 
     public static Path outputDir() {

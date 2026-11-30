@@ -133,6 +133,24 @@ public final class FrameRecorder {
     }
 
     /**
+     * Adds the benchmark.json fields of this recording to {@code result}: frames, frameTimeMs, fps, chunkBuilds,
+     * visibleSections and heapUsedMb. Only valid once done.
+     */
+    public void addResults(Map<String, Object> result) {
+        result.put("frames", this.frames());
+        result.put("frameTimeMs", this.frameTimeStats());
+        result.put("fps", Map.of("mean", TestEnv.round(1000.0 / this.meanFrameTimeMs())));
+        result.put("chunkBuilds", Map.of("completed", this.chunkBuilds()));
+        result.put("visibleSections", Map.of("mean", this.meanVisibleSections()));
+
+        Map<String, Object> heap = new LinkedHashMap<>();
+        heap.put("start", this.heapStartMb);
+        heap.put("end", this.heapEndMb);
+        heap.put("max", this.heapMaxMb);
+        result.put("heapUsedMb", heap);
+    }
+
+    /**
      * Frame time statistics in milliseconds: mean, median, p95, p99, p999 and max. Only valid once done.
      */
     public Map<String, Object> frameTimeStats() {

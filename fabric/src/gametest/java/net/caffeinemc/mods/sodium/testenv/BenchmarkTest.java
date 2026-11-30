@@ -9,19 +9,38 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.DoubleFunction;
 
 /**
- * The {@code benchmark} suite: frame times for a static view, a full turn and a straight flight (benchmark.json).
+ * The {@code benchmark} suite: frame times along fixed camera paths (benchmark.json), each at its own render distance
+ * and window size (overridden by sodium.testenv.window).
  */
 public class BenchmarkTest implements FabricClientGameTest {
     public static final int RENDER_DISTANCE = 12;
     public static final double FLY_SPEED = 20.0; // blocks per second
+
+    /** Window of the original scenarios (static, rotate, fly) and of endurance, unless --window is given. */
+    public static final TestEnv.WindowSize SMALL_WINDOW = new TestEnv.WindowSize(854, 480);
+    /** Window for GPU-heavy scenarios, unless --window is given. */
+    public static final TestEnv.WindowSize LARGE_WINDOW = new TestEnv.WindowSize(1920, 1080);
 
     // Static view and turn: the overworld_mountains view, above the jagged peaks.
     public static final Pose STATIC_POSE = RegressionTest.MOUNTAINS;
     // Flight: from above spawn due east (+X) at y = 160, looking down at the terrain ahead: plains, forests, then
     // mountains, where the camera passes through the terrain (spectator mode) after about 2400 blocks.
     public static final Pose FLY_START = new Pose(-47.5, 160, -143.5, 270, 20);
+
+    public static final List<Scenario> SCENARIOS = List.of(
+            new Scenario("static", STATIC_POSE, RENDER_DISTANCE, SMALL_WINDOW, true,
+                    seconds -> CameraPath.fixed(STATIC_POSE)),
+            new Scenario("rotate", STATIC_POSE, RENDER_DISTANCE, SMALL_WINDOW, true,
+                    seconds -> CameraPath.rotate(STATIC_POSE, seconds)),
+            new Scenario("fly", FLY_START, RENDER_DISTANCE, SMALL_WINDOW, true,
+                    seconds -> CameraPath.fly(FLY_START, FLY_SPEED, 0)));
+    // GPU-heavy scenarios (render distance 24-32, LARGE_WINDOW, runByDefault false until they are cheap) come with
+    // the pre-generated world; see testenv/DESIGN.md.
+
+    public static final List<String> SCENARIO_NAMES = SCENARIOS.stream().map(Scenario::name).toList();
 
     @Override
     public void runTest(ClientGameTestContext context) {
@@ -31,48 +50,59 @@ public class BenchmarkTest implements FabricClientGameTest {
 
         TestEnv.writeEnvironmentOnce(context);
         int seconds = TestEnv.BENCHMARK_SECONDS;
-        List<Map<String, Object>> scenarios = new ArrayList<>();
+        List<Map<String, Object>> results = new ArrayList<>();
+        List<Scenario> scenarios = SCENARIOS.stream()
+                .filter(scenario -> scenario.isSelected())
+                .toList();
+
+        if (scenarios.isEmpty()) {
+            TestEnv.writeJson("benchmark.json", Map.of("scenarios", results));
+            return;
+        }
 
         try (TestWorld world = TestWorld.create(context)) {
-            world.setRenderDistance(RENDER_DISTANCE);
-
-            scenarios.add(measure(context, world, "static", STATIC_POSE, CameraPath.fixed(STATIC_POSE), seconds));
-            TestEnv.writeJson("benchmark.json", Map.of("scenarios", scenarios));
-            scenarios.add(measure(context, world, "rotate", STATIC_POSE, CameraPath.rotate(STATIC_POSE, seconds),
-                    seconds));
-            TestEnv.writeJson("benchmark.json", Map.of("scenarios", scenarios));
-            scenarios.add(measure(context, world, "fly", FLY_START, CameraPath.fly(FLY_START, FLY_SPEED, 0),
-                    seconds));
-            TestEnv.writeJson("benchmark.json", Map.of("scenarios", scenarios));
+            for (Scenario scenario : scenarios) {
+                results.add(measure(context, world, scenario, seconds));
+                TestEnv.writeJson("benchmark.json", Map.of("scenarios", results));
+            }
         }
     }
 
-    private static Map<String, Object> measure(ClientGameTestContext context, TestWorld world, String name,
-                                               Pose start, CameraPath path, int seconds) {
-        world.teleport(Level.OVERWORLD, start);
+    private static Map<String, Object> measure(ClientGameTestContext context, TestWorld world, Scenario scenario,
+                                               int seconds) {
+        String name = scenario.name();
+        TestEnv.WindowSize window = TestEnv.WINDOW != null ? TestEnv.WINDOW : scenario.window();
+        TestEnv.resizeWindow(context, window);
+        world.setRenderDistance(scenario.renderDistance());
+        world.teleport(Level.OVERWORLD, scenario.start());
 
-        if (world.waitForTerrain(TestWorld.TERRAIN_TIMEOUT_TICKS) < 0) {
+        int timeout = TestWorld.terrainTimeoutTicks(scenario.renderDistance());
+        int ticksToTerrainReady = world.waitForTerrain(timeout);
+
+        if (ticksToTerrainReady < 0) {
             TestEnv.LOGGER.warn("Benchmark {}: terrain not ready, measuring anyway", name);
         }
 
         // Let late work settle (chunks at the edge, lighting, rebuilds of neighbours), then check again.
         world.waitTicks(TestWorld.SETTLE_TICKS);
-        world.waitForTerrain(TestWorld.TERRAIN_TIMEOUT_TICKS);
+        world.waitForTerrain(timeout);
         world.removeEntities();
         System.gc();
 
-        TestEnv.LOGGER.info("Benchmark {}: recording {} s", name, seconds);
-        FrameRecorder recorder = record(context, seconds, path);
+        TestEnv.LOGGER.info("Benchmark {}: recording {} s at {}, render distance {}", name, seconds, window,
+                scenario.renderDistance());
+        FrameRecorder recorder = record(context, seconds, scenario.path().apply(seconds));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("name", name);
         result.put("durationSeconds", seconds);
-        result.put("frames", recorder.frames());
-        result.put("frameTimeMs", recorder.frameTimeStats());
-        result.put("fps", Map.of("mean", TestEnv.round(1000.0 / recorder.meanFrameTimeMs())));
-        result.put("chunkBuilds", Map.of("completed", recorder.chunkBuilds()));
-        result.put("visibleSections", Map.of("mean", recorder.meanVisibleSections()));
-        result.put("heapUsedMb", heap(recorder));
+        result.put("renderDistance", scenario.renderDistance());
+        result.put("windowWidth", window.width());
+        result.put("windowHeight", window.height());
+        TestEnv.WindowSize real = TestEnv.realWindowSize(context);
+        result.put("realWindow", real.toString());
+        result.put("ticksToTerrainReady", ticksToTerrainReady);
+        recorder.addResults(result);
         TestEnv.LOGGER.info("Benchmark {}: {}", name, result);
         return result;
     }
@@ -93,11 +123,15 @@ public class BenchmarkTest implements FabricClientGameTest {
         return recorder;
     }
 
-    private static Map<String, Object> heap(FrameRecorder recorder) {
-        Map<String, Object> heap = new LinkedHashMap<>();
-        heap.put("start", recorder.heapStartMb());
-        heap.put("end", recorder.heapEndMb());
-        heap.put("max", recorder.heapMaxMb());
-        return heap;
+    /**
+     * A benchmark scenario: a camera path (built from the measurement length in seconds) starting at {@code start},
+     * at a render distance and default window size.
+     */
+    public record Scenario(String name, Pose start, int renderDistance, TestEnv.WindowSize window,
+                           boolean runByDefault, DoubleFunction<CameraPath> path) {
+        /** Default scenarios run unless excluded by sodium.testenv.only; opt-in ones only when named there. */
+        boolean isSelected() {
+            return this.runByDefault ? TestEnv.isSelected("benchmark", this.name) : TestEnv.ONLY.contains(this.name);
+        }
     }
 }

@@ -37,6 +37,11 @@ public final class TestWorld implements AutoCloseable {
     /** How long to wait for terrain before giving up (2 minutes). */
     public static final int TERRAIN_TIMEOUT_TICKS = 20 * 120;
     private static final int TERRAIN_STABLE_TICKS = 10;
+    /** Terrain timeout for a render distance: 2 minutes up to 12 chunks, growing with the area beyond. */
+    public static int terrainTimeoutTicks(int renderDistance) {
+        return (int) (TERRAIN_TIMEOUT_TICKS * Math.max(1.0, renderDistance * renderDistance / 144.0));
+    }
+
     /** Extra wait after the terrain is ready, before a screenshot or measurement (5 seconds). */
     public static final int SETTLE_TICKS = 100;
 

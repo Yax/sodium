@@ -296,12 +296,17 @@ class Report:
 
     def check_performance(self, has_baseline):
         values = {}  # (variant, scenario) -> side -> metric -> [values]
+        setup = {}   # (variant, scenario) -> "WxH, rd N" of the current side (or the baseline's if missing)
         for entry in self.launches:
             bench = entry["outputs"].get("benchmark")
             if not isinstance(bench, dict):
                 continue
             for sc in bench.get("scenarios") or []:
                 ft = sc.get("frameTimeMs") or {}
+                if sc.get("windowWidth") and (entry["side"] == "current" or
+                                              (entry["variant"], sc.get("name", "?")) not in setup):
+                    setup[(entry["variant"], sc.get("name", "?"))] = (
+                        f"{sc.get('windowWidth')}x{sc.get('windowHeight')}, rd {sc.get('renderDistance')}")
                 slot = values.setdefault((entry["variant"], sc.get("name", "?")), {}).setdefault(
                     entry["side"], {"median": [], "p99": [], "fps": []})
                 if isinstance(ft.get("median"), (int, float)):
@@ -315,7 +320,7 @@ class Report:
         for (variant, scenario), sides in sorted(values.items()):
             cur = sides.get("current", {"median": [], "p99": [], "fps": []})
             base = sides.get("baseline") if has_baseline else None
-            row = {"variant": variant, "scenario": scenario,
+            row = {"variant": variant, "scenario": scenario, "setup": setup.get((variant, scenario)),
                    "currentRuns": len(cur["median"]), "baselineRuns": len(base["median"]) if base else 0,
                    "fps": {"current": statistics.median(cur["fps"]) if cur["fps"] else None,
                            "baseline": statistics.median(base["fps"]) if base and base["fps"] else None}}
@@ -447,8 +452,8 @@ class Report:
             "error": error,
             "generated": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "resultsDir": str(self.dir),
-            "run": {k: run.get(k) for k in ("mode", "suites", "repeats", "variants", "current", "baseline",
-                                             "startTime", "endTime", "status", "fake")},
+            "run": {k: run.get(k) for k in ("mode", "suites", "only", "window", "repeats", "variants", "current",
+                                             "baseline", "startTime", "endTime", "status", "fake")},
             "thresholds": {"pixelThreshold": PIXEL_THRESHOLD, "maxDifferingPercent": MAX_DIFFERING_FRACTION * 100,
                            "medianMinChangePercent": MEDIAN_MIN_CHANGE, "p99MinChangePercent": P99_MIN_CHANGE,
                            "minRuns": MIN_RUNS, "maxHeapGrowthPercent": MAX_HEAP_GROWTH},
@@ -480,6 +485,10 @@ class Report:
         if run.get("mode"):
             lines.append(f"Mode: {run.get('mode')}, suites {', '.join(run.get('suites') or [])}, "
                          f"{run.get('repeats')} repeats, variants {', '.join(run.get('variants') or [])}")
+        if run.get("only"):
+            lines.append(f"Only: {', '.join(run['only'])} (everything else was not run and is not judged)")
+        if run.get("window"):
+            lines.append(f"Benchmark window: {run['window']}")
         if run.get("startTime"):
             lines.append(f"Time: {run.get('startTime')} to {run.get('endTime') or '?'} ({run.get('status')})")
         if run.get("fake"):
@@ -535,23 +544,25 @@ class Report:
                            "(max − min) of the baseline's runs; the threshold is max(noise, "
                            f"{MEDIAN_MIN_CHANGE:.0f}%) for the median and max(noise, {P99_MIN_CHANGE:.0f}%) for "
                            "p99. Positive change = slower.\n")
-                out.append("| Variant | Scenario | Runs (B/C) | Median B → C | Change | Noise | p99 B → C | Change "
-                           "| Noise | Verdict |")
-                out.append("|---|---|---|---|---|---|---|---|---|---|")
+                out.append("| Variant | Scenario | Setup | Runs (B/C) | Median B → C | Change | Noise | p99 B → C "
+                           "| Change | Noise | Verdict |")
+                out.append("|---|---|---|---|---|---|---|---|---|---|---|")
                 for r in s["performance"]:
                     md, p = r["median"], r["p99"]
                     v = f"**{r['verdict']}**" if r["verdict"] == "regression" else r["verdict"]
-                    out.append(f"| {r['variant']} | {r['scenario']} | {r['baselineRuns']}/{r['currentRuns']} | "
+                    out.append(f"| {r['variant']} | {r['scenario']} | {r.get('setup') or '–'} | "
+                               f"{r['baselineRuns']}/{r['currentRuns']} | "
                                f"{fmt(md['baseline'])} → {fmt(md['current'])} | {fmt_pct(md['changePercent'])} | "
                                f"{fmt(md['noisePercent'], 1)}% | {fmt(p['baseline'])} → {fmt(p['current'])} | "
                                f"{fmt_pct(p['changePercent'])} | {fmt(p['noisePercent'], 1)}% | {v} |")
             else:
                 out.append("No baseline: numbers only (median over runs). Use `--baseline <ref>` to compare.\n")
-                out.append("| Variant | Scenario | Runs | Median ms | Spread | p99 ms | Spread | FPS |")
-                out.append("|---|---|---|---|---|---|---|---|")
+                out.append("| Variant | Scenario | Setup | Runs | Median ms | Spread | p99 ms | Spread | FPS |")
+                out.append("|---|---|---|---|---|---|---|---|---|")
                 for r in s["performance"]:
                     md, p = r["median"], r["p99"]
-                    out.append(f"| {r['variant']} | {r['scenario']} | {r['currentRuns']} | {fmt(md['current'])} | "
+                    out.append(f"| {r['variant']} | {r['scenario']} | {r.get('setup') or '–'} | {r['currentRuns']} | "
+                               f"{fmt(md['current'])} | "
                                f"{fmt(md['currentSpreadPercent'], 1)}% | {fmt(p['current'])} | "
                                f"{fmt(p['currentSpreadPercent'], 1)}% | {fmt(r['fps']['current'], 1)} |")
             out.append("")

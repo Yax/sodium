@@ -14,16 +14,35 @@ FAKE="${TESTENV_FAKE_LAUNCH:-0}"
 RESULTS_ROOT="${TESTENV_RESULTS_ROOT:-$SCRIPT_DIR/results}"
 WORK_DIR="${TESTENV_WORK_DIR:-$SCRIPT_DIR/.work}"
 BASELINE_DIR="$WORK_DIR/baseline"
+SNAPSHOT_DIR="$WORK_DIR/current"
 DRAW_BACKEND_FILE="common/src/main/java/net/caffeinemc/mods/sodium/client/gpu/device/backend/DrawBackend.java"
 LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/sodium-testenv.lock"
 
+# Names accepted by --only. Keep in sync with RegressionTest.SCENES and BenchmarkTest.SCENARIOS (the test mod also
+# rejects unknown names). Opt-in scenarios only run when named.
+REGRESSION_SCENES=(overworld_plains overworld_mountains water_and_glass block_entities fluids render_distance_change
+                   nether)
+BENCHMARK_SCENARIOS=(static rotate fly)
+BENCHMARK_OPT_IN=()
+MAX_WINDOW_WIDTH=2560    # the X screen (testenv/x.sh); the window must fit on it
+MAX_WINDOW_HEIGHT=1440
+
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--quick | --full] [--api vulkan[,opengl]] [--draw-backend auto[,vk_indirect]]
-                    [--baseline <git-ref>] [--repeats N] [--keep-x] [--update-references]
+Usage: $(basename "$0") [--quick | --full] [--only NAME[,NAME...]] [--window WxH] [--api vulkan[,opengl]]
+                    [--draw-backend auto[,vk_indirect]] [--baseline <git-ref>] [--repeats N]
+                    [--benchmark-seconds N] [--keep-x] [--update-references]
 
   --quick               Suites regression,benchmark; 20 s benchmarks; 3 repeats (default)
   --full                Suites regression,benchmark,endurance; 60 s benchmarks; 30 min endurance; 5 repeats
+  --only LIST           Run only these regression scenes, benchmark scenarios, 'endurance', or whole suites
+                        ('regression', 'benchmark'); the suites follow from the names. Repeats default to 1.
+                        Scenes: ${REGRESSION_SCENES[*]}
+                        Scenarios: ${BENCHMARK_SCENARIOS[*]} ${BENCHMARK_OPT_IN[*]}
+  --window WxH          Window (render) size of every benchmark scenario and endurance, at most
+                        ${MAX_WINDOW_WIDTH}x${MAX_WINDOW_HEIGHT} (default: each scenario's own, currently 854x480).
+                        Regression screenshots always use 854x480.
+  --benchmark-seconds N Length of each benchmark scenario (overrides the mode's default)
   --api LIST            Graphics APIs: vulkan, opengl (default: vulkan)
   --draw-backend LIST   Sodium draw paths: auto, vk_multidraw, vk_indirect, opengl (default: auto)
   --baseline REF        Also build REF in $BASELINE_DIR and run it alternately with the working tree
@@ -56,7 +75,7 @@ die_usage() {
 #   TESTENV_FAKE_SCREENSHOT_CHANGE=1     the current tree draws a white box into every screenshot
 # ---------------------------------------------------------------------------------------------------------------------
 fake_game() {
-    local side="$1" api="$2" draw="$3" n="$4" suites="$5" out="$6" run_dir="$7" bench_seconds="$8"
+    local side="$1" api="$2" draw="$3" n="$4" suites="$5" out="$6" run_dir="$7" bench_seconds="$8" only="${9:-}"
     local id="$side/$api-$draw/run-$n"
     mkdir -p "$run_dir/logs"
     echo "> Task :fabric:runClientGameTest (fake: $id, suites $suites)"
@@ -83,11 +102,13 @@ fake_game() {
         return 1
     fi
 
-    python3 -I - "$side" "$api" "$draw" "$n" "$suites" "$out" "$run_dir" "$bench_seconds" <<'EOF'
+    python3 -I - "$side" "$api" "$draw" "$n" "$suites" "$out" "$run_dir" "$bench_seconds" "$only" <<'EOF'
 import json, os, random, sys
 from PIL import Image, ImageDraw
-side, api, draw, n, suites, out, run_dir, bench_seconds = sys.argv[1:]
+side, api, draw, n, suites, out, run_dir, bench_seconds, only = sys.argv[1:]
 suites = suites.split(",")
+only = [x for x in only.split(",") if x]
+selected = lambda suite, name: not only or suite in only or name in only
 rng = random.Random(f"{side}-{api}-{draw}-{n}")
 os.makedirs(out, exist_ok=True)
 
@@ -104,6 +125,8 @@ if "regression" in suites:
     os.makedirs(os.path.join(out, "screenshots"), exist_ok=True)
     scenes = []
     for i, name in enumerate(["overworld_plains", "water_and_glass", "nether"]):
+        if not selected("regression", name):
+            continue
         img = Image.new("RGB", (64, 36), (30 * i, 100, 200))
         d = ImageDraw.Draw(img)
         d.rectangle([4, 20, 60, 34], fill=(60, 140, 40))
@@ -117,6 +140,8 @@ if "benchmark" in suites:
     slow = float(os.environ.get("TESTENV_FAKE_SLOWDOWN", "1.0")) if side == "current" else 1.0
     scenarios = []
     for name, base in [("static", 12.0), ("rotate", 15.0), ("fly", 18.0)]:
+        if not selected("benchmark", name):
+            continue
         med = base * slow * (1 + rng.uniform(-0.01, 0.01))
         p99 = med * 1.6 * (1 + rng.uniform(-0.01, 0.01))
         scenarios.append({"name": name, "durationSeconds": int(bench_seconds), "frames": int(int(bench_seconds) * 1000 / med),
@@ -213,7 +238,7 @@ on_signal() {
 write_run_json() {
     RJ_ARGS="$(printf '%s\n' "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}")" \
     RJ_MODE="$MODE" RJ_SUITES="$SUITES_FIRST" RJ_BENCH="$BENCH_SECONDS" RJ_ENDURANCE="$ENDURANCE_MINUTES" \
-    RJ_REPEATS="$REPEATS" RJ_APIS="$(IFS=,; echo "${APIS[*]}")" RJ_DRAWS="$(IFS=,; echo "${DRAWS[*]}")" \
+    RJ_REPEATS="$REPEATS" RJ_ONLY="$ONLY" RJ_WINDOW="$WINDOW" RJ_SNAPSHOT="$CURRENT_TREE" RJ_APIS="$(IFS=,; echo "${APIS[*]}")" RJ_DRAWS="$(IFS=,; echo "${DRAWS[*]}")" \
     RJ_VARIANTS="$(IFS=,; echo "${VARIANTS[*]}")" RJ_UPDATE="$UPDATE_REFS" RJ_KEEPX="$KEEP_X" RJ_FAKE="$FAKE" \
     RJ_REPO="$REPO_DIR" RJ_SHA="$CURRENT_SHA" RJ_BRANCH="$CURRENT_BRANCH" RJ_DIRTY="$CURRENT_DIRTY" \
     RJ_BREF="$BASELINE_REF" RJ_BSHA="$BASELINE_SHA" RJ_BDIR="$BASELINE_DIR" \
@@ -230,13 +255,16 @@ data = {
     "benchmarkSeconds": int(e["RJ_BENCH"]),
     "enduranceMinutes": int(e["RJ_ENDURANCE"]) if e["RJ_ENDURANCE"] else None,
     "repeats": int(e["RJ_REPEATS"]),
+    "only": lst(e["RJ_ONLY"]),
+    "window": e["RJ_WINDOW"] or None,
     "apis": lst(e["RJ_APIS"]),
     "drawBackends": lst(e["RJ_DRAWS"]),
     "variants": lst(e["RJ_VARIANTS"]),
     "updateReferences": e["RJ_UPDATE"] == "1",
     "keepX": e["RJ_KEEPX"] == "1",
     "fake": e["RJ_FAKE"] == "1",
-    "current": {"path": e["RJ_REPO"], "sha": e["RJ_SHA"], "branch": e["RJ_BRANCH"], "dirty": e["RJ_DIRTY"] == "1"},
+    "current": {"path": e["RJ_REPO"], "sha": e["RJ_SHA"], "branch": e["RJ_BRANCH"], "dirty": e["RJ_DIRTY"] == "1",
+                "builtFrom": e["RJ_SNAPSHOT"]},
     "baseline": None if not e["RJ_BREF"] else {
         "ref": e["RJ_BREF"], "sha": e["RJ_BSHA"], "worktree": e["RJ_BDIR"],
         "patchedFromCurrent": lines(e["RJ_BPATCHED"])},
@@ -308,6 +336,29 @@ prepare_baseline() {
     fi
 }
 
+# The working tree is copied into a git worktree at $SNAPSHOT_DIR, and that copy is built and launched. Edits made to the
+# working tree while a run is in progress therefore never reach its later launches (Gradle would recompile them).
+prepare_snapshot() {
+    echo "Copying the working tree to $SNAPSHOT_DIR..."
+    mkdir -p "$WORK_DIR"
+    if git -C "$REPO_DIR" worktree list --porcelain | grep -qxF "worktree $SNAPSHOT_DIR"; then
+        git -C "$SNAPSHOT_DIR" reset -q --hard
+        git -C "$SNAPSHOT_DIR" clean -q -fd
+        git -C "$SNAPSHOT_DIR" checkout -q --detach "$CURRENT_SHA"
+    else
+        if [[ -e "$SNAPSHOT_DIR" ]]; then
+            echo "Removing stale directory $SNAPSHOT_DIR (not a registered worktree)."
+            rm -rf "$SNAPSHOT_DIR"
+        fi
+        git -C "$REPO_DIR" worktree prune
+        git -C "$REPO_DIR" worktree add -q --detach "$SNAPSHOT_DIR" "$CURRENT_SHA"
+    fi
+    # Uncommitted and untracked (not ignored) files, then files deleted in the working tree.
+    git -C "$REPO_DIR" ls-files -z --cached --others --exclude-standard \
+        | rsync -a --from0 --files-from=- --ignore-missing-args "$REPO_DIR/" "$SNAPSHOT_DIR/"
+    git -C "$REPO_DIR" ls-files -z --deleted | (cd "$SNAPSHOT_DIR" && xargs -0 -r rm -f --)
+}
+
 build_tree() {
     local side="$1" tree="$2" log="$RESULTS/$1/build.log" start=$SECONDS
     mkdir -p "$RESULTS/$side"
@@ -341,7 +392,7 @@ LAUNCH_INDEX=0
 
 launch() {
     local side="$1" api="$2" draw="$3" n="$4" suites="$5" timeout_s="$6"
-    local tree="$REPO_DIR"
+    local tree="$CURRENT_TREE"
     [[ "$side" == baseline ]] && tree="$BASELINE_DIR"
     local variant="$api-$draw"
     local out="$RESULTS/$side/$variant/run-$n"
@@ -366,11 +417,13 @@ launch() {
         "-Psodium.testenv.benchmarkSeconds=$BENCH_SECONDS"
     )
     [[ -n "$ENDURANCE_MINUTES" ]] && props+=("-Psodium.testenv.enduranceMinutes=$ENDURANCE_MINUTES")
+    [[ -n "$ONLY" ]] && props+=("-Psodium.testenv.only=$ONLY")
+    [[ -n "$WINDOW" ]] && props+=("-Psodium.testenv.window=$WINDOW")
 
     local start=$SECONDS rc=0
     if [[ "$FAKE" == 1 ]]; then
         timeout -k 10 "$timeout_s" "$SCRIPT_PATH" __fake-game "$side" "$api" "$draw" "$n" "$suites" "$out" \
-            "$run_dir" "$BENCH_SECONDS" < /dev/null > "$out/gradle.log" 2>&1 &
+            "$run_dir" "$BENCH_SECONDS" "$ONLY" < /dev/null > "$out/gradle.log" 2>&1 &
     else
         timeout -k 30 "$timeout_s" env -C "$tree" ./gradlew :fabric:runClientGameTest "${props[@]}" --console=plain \
             < /dev/null > "$out/gradle.log" 2>&1 &
@@ -438,10 +491,40 @@ split_list() {
     done
 }
 
+# --only: check the names, normalise the list and set SUITES_FIRST to the suites they belong to.
+resolve_only() {
+    local -a names
+    local name has_regression=0 has_benchmark=0 has_endurance=0
+    split_list names "$ONLY"
+    (( ${#names[@]} )) || die_usage "--only is empty."
+    for name in "${names[@]}"; do
+        if [[ "$name" == regression || " ${REGRESSION_SCENES[*]} " == *" $name "* ]]; then
+            has_regression=1
+        elif [[ "$name" == benchmark || " ${BENCHMARK_SCENARIOS[*]} ${BENCHMARK_OPT_IN[*]} " == *" $name "* ]]; then
+            has_benchmark=1
+        elif [[ "$name" == endurance ]]; then
+            has_endurance=1
+        else
+            die_usage "--only: unknown name '$name'. Scenes: ${REGRESSION_SCENES[*]}; scenarios: ${BENCHMARK_SCENARIOS[*]} ${BENCHMARK_OPT_IN[*]}; or regression, benchmark, endurance."
+        fi
+    done
+    ONLY="$(IFS=,; echo "${names[*]}")"
+    SUITES_FIRST=""
+    (( has_regression )) && SUITES_FIRST+="regression,"
+    (( has_benchmark )) && SUITES_FIRST+="benchmark,"
+    (( has_endurance )) && SUITES_FIRST+="endurance,"
+    SUITES_FIRST="${SUITES_FIRST%,}"
+    if (( has_endurance )) && [[ -z "$ENDURANCE_MINUTES" ]]; then
+        ENDURANCE_MINUTES=30
+    fi
+}
+
 main() {
     ORIG_ARGS=("$@")
     MODE=quick
-    local api_list=vulkan draw_list=auto repeats_arg=""
+    local api_list=vulkan draw_list=auto repeats_arg="" seconds_arg=""
+    ONLY=""
+    WINDOW=""
     BASELINE_REF=""
     UPDATE_REFS=0
 
@@ -449,13 +532,16 @@ main() {
         case "$1" in
             --quick) MODE=quick ;;
             --full) MODE=full ;;
-            --api|--draw-backend|--baseline|--repeats)
+            --api|--draw-backend|--baseline|--repeats|--only|--window|--benchmark-seconds)
                 [[ $# -ge 2 && -n "$2" ]] || die_usage "$1 needs a value."
                 case "$1" in
                     --api) api_list="$2" ;;
                     --draw-backend) draw_list="$2" ;;
                     --baseline) BASELINE_REF="$2" ;;
                     --repeats) repeats_arg="$2" ;;
+                    --only) ONLY="$2" ;;
+                    --window) WINDOW="$2" ;;
+                    --benchmark-seconds) seconds_arg="$2" ;;
                 esac
                 shift
                 ;;
@@ -463,6 +549,9 @@ main() {
             --draw-backend=*) draw_list="${1#*=}" ;;
             --baseline=*) BASELINE_REF="${1#*=}" ;;
             --repeats=*) repeats_arg="${1#*=}" ;;
+            --only=*) ONLY="${1#*=}" ;;
+            --window=*) WINDOW="${1#*=}" ;;
+            --benchmark-seconds=*) seconds_arg="${1#*=}" ;;
             --keep-x) KEEP_X=1 ;;
             --update-references) UPDATE_REFS=1 ;;
             -h|--help) usage; exit 0 ;;
@@ -475,9 +564,28 @@ main() {
         quick) SUITES_FIRST="regression,benchmark"; BENCH_SECONDS=20; ENDURANCE_MINUTES=""; REPEATS=3 ;;
         full) SUITES_FIRST="regression,benchmark,endurance"; BENCH_SECONDS=60; ENDURANCE_MINUTES=30; REPEATS=5 ;;
     esac
+    if [[ -n "$seconds_arg" ]]; then
+        [[ "$seconds_arg" =~ ^[1-9][0-9]*$ ]] \
+            || die_usage "--benchmark-seconds must be a positive integer, got '$seconds_arg'."
+        BENCH_SECONDS="$seconds_arg"
+    fi
+    if [[ -n "$WINDOW" ]]; then
+        [[ "$WINDOW" =~ ^([1-9][0-9]*)x([1-9][0-9]*)$ ]] || die_usage "--window must be WxH, got '$WINDOW'."
+        (( BASH_REMATCH[1] <= MAX_WINDOW_WIDTH && BASH_REMATCH[2] <= MAX_WINDOW_HEIGHT )) \
+            || die_usage "--window $WINDOW does not fit on the ${MAX_WINDOW_WIDTH}x${MAX_WINDOW_HEIGHT} X screen."
+        (( BASH_REMATCH[1] >= 320 && BASH_REMATCH[2] >= 240 )) || die_usage "--window $WINDOW is too small."
+    fi
+    if [[ -n "$ONLY" ]]; then
+        resolve_only
+        [[ -n "$repeats_arg" ]] || REPEATS=1
+    fi
     if [[ -n "$repeats_arg" ]]; then
         [[ "$repeats_arg" =~ ^[1-9][0-9]*$ ]] || die_usage "--repeats must be a positive integer, got '$repeats_arg'."
         REPEATS="$repeats_arg"
+    fi
+    if [[ ",$SUITES_FIRST," != *,benchmark,* ]] && (( REPEATS > 1 )); then
+        echo "No benchmark selected: running once instead of $REPEATS times."
+        REPEATS=1
     fi
 
     split_list APIS "$api_list"
@@ -551,13 +659,20 @@ main() {
 
     echo "Results: $RESULTS"
     echo "Mode: $MODE (suites $SUITES_FIRST, ${BENCH_SECONDS} s benchmarks, $REPEATS repeats), variants: ${VARIANTS[*]}"
+    [[ -n "$ONLY" ]] && echo "Only: $ONLY"
+    [[ -n "$WINDOW" ]] && echo "Benchmark window: $WINDOW"
     [[ "$FAKE" == 1 ]] && echo "FAKE MODE: no X, no Gradle, no game."
 
+    CURRENT_TREE="$REPO_DIR"
+    if [[ "$FAKE" != 1 ]]; then
+        prepare_snapshot
+        CURRENT_TREE="$SNAPSHOT_DIR"
+    fi
     [[ -n "$BASELINE_REF" ]] && prepare_baseline
     write_run_json
     STATUS="running"
 
-    if ! build_tree current "$REPO_DIR"; then STATUS="build-failed"; die "The working tree does not build."; fi
+    if ! build_tree current "$CURRENT_TREE"; then STATUS="build-failed"; die "The working tree does not build."; fi
     if [[ -n "$BASELINE_REF" ]] && ! build_tree baseline "$BASELINE_DIR"; then
         STATUS="build-failed"; die "The baseline ($BASELINE_REF) does not build."
     fi

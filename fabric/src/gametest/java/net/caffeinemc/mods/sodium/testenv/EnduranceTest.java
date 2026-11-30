@@ -20,7 +20,7 @@ public class EnduranceTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
-        if (!TestEnv.isSuiteEnabled("endurance")) {
+        if (!TestEnv.isSuiteEnabled("endurance") || !TestEnv.isSelected("endurance", "endurance")) {
             return;
         }
 
@@ -31,6 +31,7 @@ public class EnduranceTest implements FabricClientGameTest {
         boolean completed = false;
 
         try (TestWorld world = TestWorld.create(context)) {
+            TestEnv.resizeWindow(context, TestEnv.WINDOW != null ? TestEnv.WINDOW : BenchmarkTest.SMALL_WINDOW);
             world.setRenderDistance(BenchmarkTest.RENDER_DISTANCE);
             world.teleport(Level.OVERWORLD, BenchmarkTest.FLY_START);
             world.waitForTerrain(TestWorld.TERRAIN_TIMEOUT_TICKS);
