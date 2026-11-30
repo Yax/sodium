@@ -28,7 +28,7 @@ SAVE_NAME="testenv-world"   # TestWorld.SAVE_NAME
 REGRESSION_SCENES=(overworld_plains overworld_mountains water_and_glass block_entities fluids render_distance_change
                    nether jungle ocean biome_border fog_classic water_and_glass_oit fluids_oit)
 BENCHMARK_SCENARIOS=(static rotate fly)
-BENCHMARK_OPT_IN=(static_rd32 fly_rd24 jungle_rd16 ocean_rd16)
+BENCHMARK_OPT_IN=(static_rd16 static_rd24 static_rd32 fly_rd24 jungle_rd16 ocean_rd16)
 MAX_WINDOW_WIDTH=2560    # the X screen (testenv/x.sh); the window must fit on it
 # Not the full 1440: a window that covers the whole screen hangs the GPU (nouveau: INVALID_STATE in the display
 # channel, the game blocks in vkAcquireNextImageKHR), probably because the X server page-flips it instead of copying.

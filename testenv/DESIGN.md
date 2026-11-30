@@ -502,7 +502,7 @@ of the full 2560×1440 hangs the GPU, see `MAX_WINDOW_HEIGHT` in `run-tests.sh`)
 
 | Scenario | Camera | Render distance |
 |---|---|---|
-| `static_rd32` | The `static` view | 32 |
+| `static_rd16`, `static_rd24`, `static_rd32` | The `static` view | 16, 24, 32 |
 | `fly_rd24` | The `fly` path | 24 |
 | `jungle_rd16` | One full turn above the jungle canopy | 16 |
 | `ocean_rd16` | Fixed view over the deep ocean | 16 |

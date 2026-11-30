@@ -41,6 +41,10 @@ public class BenchmarkTest implements FabricClientGameTest {
                     seconds -> CameraPath.fly(FLY_START, FLY_SPEED, 0)),
             // GPU-heavy scenarios: large window, high render distance. Opt-in (--only), because each costs a long
             // terrain load on this GPU.
+            new Scenario("static_rd16", STATIC_POSE, 16, LARGE_WINDOW, false,
+                    seconds -> CameraPath.fixed(STATIC_POSE)),
+            new Scenario("static_rd24", STATIC_POSE, 24, LARGE_WINDOW, false,
+                    seconds -> CameraPath.fixed(STATIC_POSE)),
             new Scenario("static_rd32", STATIC_POSE, 32, LARGE_WINDOW, false,
                     seconds -> CameraPath.fixed(STATIC_POSE)),
             new Scenario("fly_rd24", FLY_START, 24, LARGE_WINDOW, false,
