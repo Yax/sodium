@@ -115,6 +115,8 @@ Each launch's files (game output, `gradle.log`, `latest.log`, crash reports) are
   editing while a run is in progress; the edits are not part of that run.
 - `--only` takes scene names, scenario names, `endurance`, `regression` or `benchmark` (`--help` lists them). Only
   what ran is judged; repeats default to 1.
+- By default the frames are not shown on the monitor (Mesa's headless swapchain): on nouveau the X server's copy of
+  the window stalls the game in steps of about 5 ms, which made the frame times noisy. `--present-x11` shows them.
 - `--window WxH` sets the render size of the benchmarks and endurance (at most 2560×1400; the full 2560×1440 hangs the GPU). Regression screenshots
   always use 854×480, so the references stay valid.
 

@@ -320,7 +320,7 @@ sample at `minutes * 60`. `frameTimeMs` is empty and `completed` false if the ru
 ```
 testenv/run-tests.sh [--quick | --full] [--only NAME[,NAME...]] [--window WxH] [--api vulkan[,opengl]]
                      [--draw-backend auto[,vk_indirect]] [--baseline <git-ref>] [--repeats N]
-                     [--benchmark-seconds N] [--keep-x] [--update-references]
+                     [--benchmark-seconds N] [--present-x11] [--keep-x] [--update-references]
 ```
 
 - `--quick` (default): suites `regression,benchmark`, `benchmarkSeconds=20`, repeats 3.
@@ -471,6 +471,22 @@ Findings:
   needs root): Mesa's X11 WSI `present` and `acquire` wait for the X server, whose copy of the window needs the GPU
   while the game's frame occupies it, so the X server gets its turn only at GPU time-slice boundaries (~4-5 ms apart)
   or at the end of the game's frame.
+- **Verified with `strace` and kernel stacks (2026-11-30, `static` at 1920×1080):** the stall is lock contention in
+  the nouveau kernel driver between the X server and the game.
+  - Xorg spent 7.1 s of 8 s in the `DRM_IOCTL_NOUVEAU_GEM_PUSHBUF` ioctl, about 4.2 ms per call and about 7 calls per
+    game frame. Its kernel stack there: `nouveau_gem_ioctl_pushbuf → validate_list → nouveau_fence_sync →
+    dma_fence_wait_timeout`. It waits for a GPU fence while it validates the buffers of its copy of the window.
+  - The game's render thread was in `nouveau_exec_ioctl_exec → nouveau_exec_job_submit → drm_gpuvm_exec_lock →
+    drm_exec_lock_contended` in 27% of the samples, and its `DRM_IOCTL_NOUVEAU_EXEC` calls took up to 4.88 ms.
+  - Reading of the two stacks (not traced lock by lock): Xorg sleeps on the fence with the lock of the shared window
+    image held, and the game's next job submission needs that lock.
+- **Remedy: the headless swapchain.** With `MESA_VK_WSI_HEADLESS_SWAPCHAIN=1` Mesa renders the swapchain images
+  but does not hand them to the X server. Same benchmark: 548 frames instead of 477, mean 18.3 ms instead of 21.0,
+  p99 19.1 ms instead of 25.1, every frame between 17 and 19 ms; frame time equals GPU time (17.5 ms). The regression
+  screenshots are unchanged (all 13 scenes on both draw paths: 0.000% differing pixels), because they are read from
+  the game's render target. `run-tests.sh` therefore sets this variable for every launch; `--present-x11` turns it
+  off (`run.json`: `present` is `headless` or `x11`). With the default nothing is visible on the monitor, and the X
+  presentation path is not part of the measurement.
 - **2560×1440 (the full X screen) hangs on nouveau:** the window then covers the whole screen, and the run hung in
   `vkAcquireNextImageKHR` while the kernel logged `disp: chid 1 ... reason 5 [INVALID_STATE]` and `drm: base-0: timeout`
   (display base channel, i.e. a page flip; inference: Xorg flips full-screen windows instead of copying them). Use at

@@ -484,7 +484,7 @@ class Report:
             "error": error,
             "generated": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "resultsDir": str(self.dir),
-            "run": {k: run.get(k) for k in ("mode", "suites", "only", "window", "repeats", "variants", "current",
+            "run": {k: run.get(k) for k in ("mode", "suites", "only", "window", "present", "repeats", "variants", "current",
                                              "baseline", "world", "startTime", "endTime", "status", "fake")},
             "thresholds": {"pixelThreshold": PIXEL_THRESHOLD, "maxDifferingPercent": MAX_DIFFERING_FRACTION * 100,
                            "medianMinChangePercent": MEDIAN_MIN_CHANGE, "p99MinChangePercent": P99_MIN_CHANGE,
@@ -521,6 +521,9 @@ class Report:
             lines.append(f"Only: {', '.join(run['only'])} (everything else was not run and is not judged)")
         if run.get("window"):
             lines.append(f"Benchmark window: {run['window']}")
+        if run.get("present"):
+            lines.append("Presentation: " + ("frames are not shown (headless swapchain)" if run["present"] == "headless"
+                                             else "frames are shown on the X screen"))
         if run.get("world"):
             w = run["world"]
             lines.append(f"World: `{w.get('name')}` (verified in {w.get('verifySeconds')} s)")

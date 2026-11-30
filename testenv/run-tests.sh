@@ -38,7 +38,7 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [--quick | --full] [--only NAME[,NAME...]] [--window WxH] [--api vulkan[,opengl]]
                     [--draw-backend auto[,vk_indirect]] [--baseline <git-ref>] [--repeats N]
-                    [--benchmark-seconds N] [--keep-x] [--update-references]
+                    [--benchmark-seconds N] [--present-x11] [--keep-x] [--update-references]
 
   --quick               Suites regression,benchmark; 20 s benchmarks; 3 repeats (default)
   --full                Suites regression,benchmark,endurance; 60 s benchmarks; 30 min endurance; 5 repeats
@@ -54,6 +54,9 @@ Usage: $(basename "$0") [--quick | --full] [--only NAME[,NAME...]] [--window WxH
   --draw-backend LIST   Sodium draw paths: auto, vk_multidraw, vk_indirect, opengl (default: auto)
   --baseline REF        Also build REF in $BASELINE_DIR and run it alternately with the working tree
   --repeats N           Number of benchmark runs per variant (overrides the mode's default)
+  --present-x11         Show the frames on the X screen. Default: frames are rendered but not handed to the X
+                        server (Mesa's headless swapchain), because on nouveau the X server's copy of the window
+                        stalls the game in steps of about 5 ms. See DESIGN.md, "Frame pacing".
   --keep-x              Leave the X server running at the end
   --update-references   Accept the current screenshots as the new references
 
@@ -195,6 +198,7 @@ EOF
 # ---------------------------------------------------------------------------------------------------------------------
 X_STARTED=0
 KEEP_X=0
+PRESENT=headless
 LAUNCH_PID=""
 RESULTS=""
 STATUS="starting"
@@ -269,7 +273,7 @@ write_run_json() {
     RJ_ARGS="$(printf '%s\n' "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}")" \
     RJ_MODE="$MODE" RJ_SUITES="$SUITES_FIRST" RJ_BENCH="$BENCH_SECONDS" RJ_ENDURANCE="$ENDURANCE_MINUTES" \
     RJ_REPEATS="$REPEATS" RJ_ONLY="$ONLY" RJ_WINDOW="$WINDOW" RJ_SNAPSHOT="$CURRENT_TREE" RJ_APIS="$(IFS=,; echo "${APIS[*]}")" RJ_DRAWS="$(IFS=,; echo "${DRAWS[*]}")" \
-    RJ_VARIANTS="$(IFS=,; echo "${VARIANTS[*]}")" RJ_UPDATE="$UPDATE_REFS" RJ_KEEPX="$KEEP_X" RJ_FAKE="$FAKE" \
+    RJ_VARIANTS="$(IFS=,; echo "${VARIANTS[*]}")" RJ_UPDATE="$UPDATE_REFS" RJ_KEEPX="$KEEP_X" RJ_PRESENT="$PRESENT" RJ_FAKE="$FAKE" \
     RJ_REPO="$REPO_DIR" RJ_SHA="$CURRENT_SHA" RJ_BRANCH="$CURRENT_BRANCH" RJ_DIRTY="$CURRENT_DIRTY" \
     RJ_BREF="$BASELINE_REF" RJ_BSHA="$BASELINE_SHA" RJ_BDIR="$BASELINE_DIR" \
     RJ_BPATCHED="$(printf '%s\n' "${BASELINE_PATCHED[@]+"${BASELINE_PATCHED[@]}"}")" \
@@ -293,6 +297,7 @@ data = {
     "variants": lst(e["RJ_VARIANTS"]),
     "updateReferences": e["RJ_UPDATE"] == "1",
     "keepX": e["RJ_KEEPX"] == "1",
+    "present": e["RJ_PRESENT"],
     "fake": e["RJ_FAKE"] == "1",
     "current": {"path": e["RJ_REPO"], "sha": e["RJ_SHA"], "branch": e["RJ_BRANCH"], "dirty": e["RJ_DIRTY"] == "1",
                 "builtFrom": e["RJ_SNAPSHOT"]},
@@ -518,7 +523,9 @@ launch() {
         timeout -k 10 "$timeout_s" "$SCRIPT_PATH" __fake-game "$side" "$api" "$draw" "$n" "$suites" "$out" \
             "$run_dir" "$BENCH_SECONDS" "$ONLY" < /dev/null > "$out/gradle.log" 2>&1 &
     else
-        timeout -k 30 "$timeout_s" env -C "$tree" ./gradlew :fabric:runClientGameTest "${props[@]}" --console=plain \
+        local present_env=()
+        if [[ "$PRESENT" == headless ]]; then present_env=(MESA_VK_WSI_HEADLESS_SWAPCHAIN=1); fi
+        timeout -k 30 "$timeout_s" env -C "$tree" "${present_env[@]}" ./gradlew :fabric:runClientGameTest "${props[@]}" --console=plain \
             < /dev/null > "$out/gradle.log" 2>&1 &
     fi
     LAUNCH_PID=$!
@@ -647,6 +654,7 @@ main() {
             --window=*) WINDOW="${1#*=}" ;;
             --benchmark-seconds=*) seconds_arg="${1#*=}" ;;
             --keep-x) KEEP_X=1 ;;
+            --present-x11) PRESENT=x11 ;;
             --update-references) UPDATE_REFS=1 ;;
             -h|--help) usage; exit 0 ;;
             *) die_usage "Unknown argument '$1'." ;;
